@@ -1,0 +1,193 @@
+from decimal import Decimal
+import hashlib
+import hmac
+from typing import Optional
+import uuid
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from pydantic import BaseModel, Field
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import settings
+from app.core.security import get_current_user
+from app.db.models import AuditLog, Payment, Role, User
+from app.db.session import get_db
+
+router = APIRouter(prefix="/payments", tags=["Payments & Subscriptions (UC-10)"])
+
+
+class CreatePaymentSessionRequest(BaseModel):
+    plan_code: str = Field(default="premium", pattern="^premium$")
+    duration_days: int = Field(default=30, ge=30, le=365)
+
+
+class PaymentSessionOut(BaseModel):
+    payment_id: int
+    external_payment_id: str
+    amount: float
+    currency: str
+    status: str
+    checkout_url: str
+    emulator_signature: str
+
+
+class PaymentWebhookPayload(BaseModel):
+    external_payment_id: str
+    event_status: str = Field(..., pattern="^(succeeded|failed|cancelled)$")
+    card_pan_masked: str = Field(default="4276 **** **** 9012")
+    failure_reason: Optional[str] = None
+
+
+def compute_webhook_signature(external_payment_id: str, event_status: str) -> str:
+    msg = f"{external_payment_id}:{event_status}".encode("utf-8")
+    return hmac.new(
+        settings.PAYMENT_WEBHOOK_SECRET.encode("utf-8"),
+        msg,
+        hashlib.sha256,
+    ).hexdigest()
+
+
+@router.post("/checkout", response_model=PaymentSessionOut, status_code=status.HTTP_201_CREATED)
+async def create_payment_session(
+    payload: CreatePaymentSessionRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> PaymentSessionOut:
+    """
+    UC-10 (Шаги 1-3): Создает платежную сессию в тестовом платежном шлюзе и возвращает
+    одноразовую ссылку для проведения оплаты.
+    """
+    role_res = await db.execute(select(Role).where(Role.code == "premium"))
+    pro_role = role_res.scalar_one()
+
+    months = max(payload.duration_days // 30, 1)
+    amount = Decimal(str(round(float(pro_role.monthly_price) * months, 2)))
+    ext_id = f"pay_{uuid.uuid4().hex[:16]}"
+    checkout_url = f"{settings.FRONTEND_BASE_URL}/checkout/{ext_id}"
+
+    payment = Payment(
+        user_id=current_user.id,
+        external_payment_id=ext_id,
+        plan_code="premium",
+        duration_days=payload.duration_days,
+        amount=amount,
+        currency="RUB",
+        status="pending",
+        checkout_url=checkout_url,
+    )
+    db.add(payment)
+    await db.commit()
+    await db.refresh(payment)
+
+    valid_sig = compute_webhook_signature(ext_id, "succeeded")
+    return PaymentSessionOut(
+        payment_id=payment.id,
+        external_payment_id=ext_id,
+        amount=float(amount),
+        currency="RUB",
+        status=payment.status,
+        checkout_url=checkout_url,
+        emulator_signature=valid_sig,
+    )
+
+
+@router.get("/session/{external_payment_id}")
+async def get_payment_session_info(
+    external_payment_id: str,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    res = await db.execute(select(Payment).where(Payment.external_payment_id == external_payment_id))
+    payment = res.scalar_one_or_none()
+    if not payment:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Платежная сессия не найдена")
+
+    return {
+        "external_payment_id": payment.external_payment_id,
+        "amount": float(payment.amount),
+        "currency": payment.currency,
+        "plan_code": payment.plan_code,
+        "duration_days": payment.duration_days,
+        "status": payment.status,
+        "valid_signature_succeeded": compute_webhook_signature(payment.external_payment_id, "succeeded"),
+        "valid_signature_failed": compute_webhook_signature(payment.external_payment_id, "failed"),
+    }
+
+
+@router.post("/webhook")
+async def handle_payment_gateway_webhook(
+    payload: PaymentWebhookPayload,
+    x_webhook_signature: Optional[str] = Header(default=None),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    """
+    UC-10 (Шаги 5-6 и Исключения 1-2):
+    Обрабатывает цифровое подтверждение (Webhook) от платежной системы:
+    - Проверяет подпись HMAC-SHA256 (при несовпадении возвращает 403 Security Error и пишет в аудит).
+    - При статусе 'succeeded' обновляет запись в таблице payments, а триггер БД trg_upgrade_role_on_payment
+      автоматически активирует подписку, меняет роль на 'premium' и увеличивает лимиты!
+    """
+    res = await db.execute(select(Payment).where(Payment.external_payment_id == payload.external_payment_id))
+    payment = res.scalar_one_or_none()
+    if not payment:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Транзакция не найдена")
+
+    expected_sig = compute_webhook_signature(payload.external_payment_id, payload.event_status)
+    if not x_webhook_signature or not hmac.compare_digest(x_webhook_signature, expected_sig):
+        # Исключение 2 в UC-10: Ошибка проверки подписи Webhook -> отклоняем с 403
+        payment.webhook_signature_valid = False
+        db.add(
+            AuditLog(
+                actor_user_id=payment.user_id,
+                event_type="PAYMENT_WEBHOOK_SIGNATURE_INVALID",
+                severity="ERROR",
+                entity_type="payment",
+                entity_id=payload.external_payment_id,
+                description="Отклонен Webhook платежного шлюза: неверная криптографическая подпись HMAC-SHA256",
+                details_json={"provided_signature": x_webhook_signature},
+            )
+        )
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Ошибка безопасности: цифровая подпись Webhook платежного шлюза не прошла проверку (HMAC mismatch)",
+        )
+
+    payment.webhook_signature_valid = True
+
+    if payload.event_status == "succeeded":
+        payment.status = "succeeded"
+        await db.commit()
+        return {
+            "status": "succeeded",
+            "message": "Оплата подтверждена! Триггер БД trg_upgrade_role_on_payment активировал тариф PRO (Premium).",
+        }
+
+    # Исключение 1 в UC-10: Недостаточно средств или отмена платежа -> роль остается Free
+    payment.status = payload.event_status
+    payment.failure_reason = payload.failure_reason or "Отклонено банком-эмитентом (недостаточно средств) или отменено пользователем"
+    await db.commit()
+    return {
+        "status": payload.event_status,
+        "message": f"Платеж не выполнен ({payment.failure_reason}). Ваш тариф остался без изменений.",
+    }
+
+
+@router.get("/my-history")
+async def get_my_payments(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> list[dict]:
+    rows = await db.execute(
+        text(
+            """
+            SELECT id, external_payment_id, plan_code, duration_days, amount, currency,
+                   status, failure_reason, created_at, paid_at
+            FROM payments
+            WHERE user_id = :uid
+            ORDER BY created_at DESC
+            """
+        ),
+        {"uid": current_user.id},
+    )
+    return [dict(r) for r in rows.mappings().all()]
