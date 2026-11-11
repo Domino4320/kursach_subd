@@ -655,8 +655,10 @@ BEGIN
     -- Учитывает качество (rating * 20), доверие по числу отзывов (LN(reviews + 1) * 4)
     -- и отношение базовой цены к цене кандидата.
     v_source_score := ROUND(
-        (COALESCE(v_source_rating, 4.0) * 16.0) +
-        (LN(GREATEST(COALESCE(v_source_reviews, 1), 1) + 1) * 3.5),
+        (
+            (COALESCE(v_source_rating, 4.0) * 16.0) +
+            (LN(GREATEST(COALESCE(v_source_reviews, 1), 1) + 1)::NUMERIC * 3.5)
+        )::NUMERIC,
         2
     );
 
@@ -679,10 +681,12 @@ BEGIN
             v_source_score AS src_score,
             ROUND(
                 (
-                    (COALESCE(c.rating, 4.0) * 16.0) +
-                    (LN(GREATEST(COALESCE(c.reviews_count, 1), 1) + 1) * 3.5)
-                ) * LEAST(GREATEST(v_source_price / NULLIF(c.current_price, 0), 0.5), 1.8)
-                - (CASE WHEN c.is_fake_discount THEN 8.0 ELSE 0.0 END),
+                    (
+                        (COALESCE(c.rating, 4.0) * 16.0) +
+                        (LN(GREATEST(COALESCE(c.reviews_count, 1), 1) + 1)::NUMERIC * 3.5)
+                    ) * LEAST(GREATEST(v_source_price / NULLIF(c.current_price, 0), 0.5), 1.8)
+                    - (CASE WHEN c.is_fake_discount THEN 8.0 ELSE 0.0 END)
+                )::NUMERIC,
                 2
             ) AS cand_score
         FROM products c
@@ -776,10 +780,10 @@ BEGIN
     SELECT
         gs.d AS day_offset,
         (CURRENT_DATE + gs.d)::DATE AS forecast_date,
-        ROUND(GREATEST(v_current_price + (v_slope * gs.d), v_current_price * 0.4), 2)::NUMERIC(12, 2) AS predicted_price,
-        ROUND(GREATEST(v_current_price + (v_slope * gs.d) - (v_stddev * 0.65 * SQRT(gs.d)), v_current_price * 0.3), 2)::NUMERIC(12, 2) AS lower_bound,
-        ROUND(v_current_price + (v_slope * gs.d) + (v_stddev * 0.65 * SQRT(gs.d)), 2)::NUMERIC(12, 2) AS upper_bound,
-        ROUND(v_slope, 4)::NUMERIC(12, 4) AS trend_slope_per_day,
+        ROUND(GREATEST(v_current_price + (v_slope * gs.d), v_current_price * 0.4)::NUMERIC, 2)::NUMERIC(12, 2) AS predicted_price,
+        ROUND(GREATEST(v_current_price + (v_slope * gs.d) - (v_stddev * 0.65 * SQRT(gs.d)::NUMERIC), v_current_price * 0.3)::NUMERIC, 2)::NUMERIC(12, 2) AS lower_bound,
+        ROUND((v_current_price + (v_slope * gs.d) + (v_stddev * 0.65 * SQRT(gs.d)::NUMERIC))::NUMERIC, 2)::NUMERIC(12, 2) AS upper_bound,
+        ROUND(v_slope::NUMERIC, 4)::NUMERIC(12, 4) AS trend_slope_per_day,
         v_recommendation AS recommendation
     FROM generate_series(1, p_forecast_days) AS gs(d);
 END;
