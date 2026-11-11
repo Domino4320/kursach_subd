@@ -1,0 +1,33 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Environment variables
+.env
+.env.local
+
+# Node / Frontend
+node_modules/
+frontend/dist/
+.vite/
+
+# Database & Redis volumes
+pgdata/
+redisdata/
+
+# Logs & temporary exports
+*.log
+exports/
+tmp/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+.DS_Store
