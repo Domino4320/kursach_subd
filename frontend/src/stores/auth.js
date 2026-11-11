@@ -1,0 +1,62 @@
+import { defineStore } from 'pinia'
+import api from '../api/client'
+
+export const useAuthStore = defineStore('auth', {
+  state: () => ({
+    user: JSON.parse(localStorage.getItem('pulseprice_user') || 'null'),
+    accessToken: localStorage.getItem('pulseprice_access_token') || null,
+    refreshToken: localStorage.getItem('pulseprice_refresh_token') || null,
+    loading: false,
+  }),
+  getters: {
+    isAuthenticated: (state) => !!state.accessToken && !!state.user,
+    isAdmin: (state) => state.user?.role?.code === 'admin',
+    isPremium: (state) => ['premium', 'admin'].includes(state.user?.role?.code),
+  },
+  actions: {
+    setAuthData(data) {
+      this.accessToken = data.access_token
+      this.refreshToken = data.refresh_token
+      this.user = data.user
+      localStorage.setItem('pulseprice_access_token', data.access_token)
+      localStorage.setItem('pulseprice_refresh_token', data.refresh_token)
+      localStorage.setItem('pulseprice_user', JSON.stringify(data.user))
+    },
+    async login(email, password) {
+      const res = await api.post('/auth/login', { email, password })
+      this.setAuthData(res.data)
+      return res.data
+    },
+    async register(email, fullName, password) {
+      const res = await api.post('/auth/register', {
+        email,
+        full_name: fullName,
+        password,
+      })
+      this.setAuthData(res.data)
+      return res.data
+    },
+    async fetchMe() {
+      if (!this.accessToken) return null
+      try {
+        const res = await api.get('/auth/me')
+        this.user = res.data
+        localStorage.setItem('pulseprice_user', JSON.stringify(res.data))
+        return res.data
+      } catch (err) {
+        if (err.response?.status === 401 || err.response?.status === 403) {
+          this.logout()
+        }
+        throw err
+      }
+    },
+    logout() {
+      this.user = null
+      this.accessToken = null
+      this.refreshToken = null
+      localStorage.removeItem('pulseprice_access_token')
+      localStorage.removeItem('pulseprice_refresh_token')
+      localStorage.removeItem('pulseprice_user')
+    },
+  },
+})
