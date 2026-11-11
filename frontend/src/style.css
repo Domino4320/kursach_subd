@@ -1,0 +1,33 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  body {
+    background-color: #F5F3EE;
+    color: #121316;
+    background-image: radial-gradient(#D4CFC3 0.75px, transparent 0.75px);
+    background-size: 20px 20px;
+  }
+}
+
+@layer components {
+  .terminal-card {
+    @apply bg-paper-card border border-ink shadow-brutal-sm;
+  }
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-signal-orange text-white font-mono text-xs font-semibold uppercase tracking-wider border border-ink shadow-brutal-sm hover:bg-signal-orangeHover active:translate-x-[1px] active:translate-y-[1px] transition-all disabled:opacity-50;
+  }
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-paper-card text-ink font-mono text-xs font-semibold uppercase tracking-wider border border-ink shadow-brutal-sm hover:bg-paper-muted active:translate-x-[1px] active:translate-y-[1px] transition-all disabled:opacity-50;
+  }
+  .btn-dark {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-ink text-paper-card font-mono text-xs font-semibold uppercase tracking-wider border border-ink shadow-brutal-sm hover:bg-zinc-800 transition-all disabled:opacity-50;
+  }
+  .input-terminal {
+    @apply w-full px-3 py-2 bg-white border border-ink font-mono text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-signal-orange;
+  }
+  .badge-mono {
+    @apply inline-flex items-center gap-1 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase border border-ink;
+  }
+}
