@@ -188,13 +188,13 @@ async def admin_get_financial_analytics(
     view_res = await db.execute(text("SELECT * FROM v_admin_financial_metrics"))
     summary = dict(view_res.mappings().first())
 
-    interval_map = {
-        "day": "1 day",
-        "month": "30 days",
-        "year": "365 days",
-        "all": "3650 days",
+    days_map = {
+        "day": 1,
+        "month": 30,
+        "year": 365,
+        "all": 3650,
     }
-    interval_str = interval_map[period]
+    days_val = days_map[period]
 
     payments_res = await db.execute(
         text(
@@ -205,12 +205,12 @@ async def admin_get_financial_analytics(
                    pay.created_at, pay.paid_at
             FROM payments pay
             JOIN users u ON u.id = pay.user_id
-            WHERE pay.created_at >= NOW() - (:interv)::INTERVAL
+            WHERE pay.created_at >= NOW() - make_interval(days => :days_val)
             ORDER BY pay.created_at DESC
             LIMIT 50
             """
         ),
-        {"interv": interval_str},
+        {"days_val": days_val},
     )
 
     subs_res = await db.execute(

@@ -90,11 +90,11 @@ async def get_product_price_history(
             SELECT id, price, original_price, in_stock, recorded_at
             FROM price_history
             WHERE product_id = :pid
-              AND recorded_at >= NOW() - (:days || ' days')::INTERVAL
+              AND recorded_at >= NOW() - make_interval(days => :days)
             ORDER BY recorded_at ASC
             """
         ),
-        {"pid": product_id, "days": str(days)},
+        {"pid": product_id, "days": days},
     )
     points = [
         {
@@ -345,11 +345,11 @@ async def export_product_analytics(
             SELECT id, price, original_price, in_stock, recorded_at
             FROM price_history
             WHERE product_id = :pid
-              AND recorded_at >= NOW() - (:days || ' days')::INTERVAL
+              AND recorded_at >= NOW() - make_interval(days => :days)
             ORDER BY recorded_at ASC
             """
         ),
-        {"pid": product_id, "days": str(days)},
+        {"pid": product_id, "days": days},
     )
     history = [dict(r) for r in hist_res.mappings().all()]
     if not history:
