@@ -1,0 +1,92 @@
+from datetime import datetime
+from typing import Optional
+import re
+
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+
+class RegisterRequest(BaseModel):
+    email: EmailStr
+    full_name: str = Field(default="Аналитик", min_length=2, max_length=120)
+    password: str = Field(..., min_length=8, max_length=128)
+
+    @field_validator("password")
+    @classmethod
+    def validate_password_strength(cls, v: str) -> str:
+        if len(v) < 8:
+            raise ValueError("Пароль должен содержать минимум 8 символов")
+        if not re.search(r"[A-Za-zА-Яа-я]", v) or not re.search(r"\d", v):
+            raise ValueError("Пароль должен содержать как минимум буквы и цифры")
+        return v
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr  # Валидируется на уровне схемы до обращения к БД (UC-02 исключение 2)
+    password: str = Field(..., min_length=1, max_length=128)
+
+
+class RefreshTokenRequest(BaseModel):
+    refresh_token: str
+
+
+class RoleOut(BaseModel):
+    id: int
+    code: str
+    name: str
+    max_tracked_products: int
+    can_use_ai: bool
+    can_use_forecast: bool
+    can_find_alternatives: bool
+    can_export: bool
+    monthly_price: float
+
+
+class NotificationChannelOut(BaseModel):
+    id: int
+    channel_type: str
+    destination: str
+    is_verified: bool
+    is_enabled: bool
+    created_at: datetime
+
+
+class UserProfileOut(BaseModel):
+    id: int
+    email: str
+    full_name: str
+    role: RoleOut
+    is_blocked: bool
+    block_reason: Optional[str] = None
+    tracked_count: int = 0
+    telegram_linked: bool = False
+    telegram_chat_id: Optional[str] = None
+    webhook_url: Optional[str] = None
+    last_active_at: datetime
+    created_at: datetime
+
+
+class AuthTokenResponse(BaseModel):
+    access_token: str
+    refresh_token: str
+    token_type: str = "bearer"
+    expires_in_minutes: int
+    user: UserProfileOut
+
+
+class TelegramBindTokenOut(BaseModel):
+    bind_uuid: str
+    ttl_seconds: int
+    bot_username: str
+    deep_link_url: str
+    command_to_send: str
+
+
+class TelegramConfirmRequest(BaseModel):
+    bind_uuid: str = Field(..., min_length=6, max_length=64)
+    telegram_chat_id: str = Field(..., min_length=3, max_length=64)
+    telegram_username: Optional[str] = None
+
+
+class WebhookConfigureRequest(BaseModel):
+    webhook_url: str = Field(..., min_length=8, max_length=512)
+    is_enabled: bool = True
