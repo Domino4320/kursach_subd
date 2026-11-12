@@ -3,52 +3,25 @@ import { useAuthStore } from '../stores/auth'
 
 import LoginView from '../views/LoginView.vue'
 import DashboardView from '../views/DashboardView.vue'
+import CatalogView from '../views/CatalogView.vue'
+import AlertsView from '../views/AlertsView.vue'
 import ProductDetailView from '../views/ProductDetailView.vue'
+import BillingView from '../views/BillingView.vue'
 import SettingsAndBillingView from '../views/SettingsAndBillingView.vue'
 import CheckoutEmulatorView from '../views/CheckoutEmulatorView.vue'
 import AdminConsoleView from '../views/AdminConsoleView.vue'
 
 const routes = [
-  {
-    path: '/',
-    redirect: '/app/dashboard',
-  },
-  {
-    path: '/login',
-    name: 'login',
-    component: LoginView,
-    meta: { guestOnly: true },
-  },
-  {
-    path: '/app/dashboard',
-    name: 'dashboard',
-    component: DashboardView,
-    meta: { requiresAuth: true },
-  },
-  {
-    path: '/app/product/:id',
-    name: 'product-detail',
-    component: ProductDetailView,
-    meta: { requiresAuth: true },
-  },
-  {
-    path: '/app/settings',
-    name: 'settings',
-    component: SettingsAndBillingView,
-    meta: { requiresAuth: true },
-  },
-  {
-    path: '/checkout/:paymentId',
-    name: 'checkout-emulator',
-    component: CheckoutEmulatorView,
-    meta: { requiresAuth: true },
-  },
-  {
-    path: '/admin',
-    name: 'admin-console',
-    component: AdminConsoleView,
-    meta: { requiresAuth: true, requiresAdmin: true },
-  },
+  { path: '/', redirect: '/app/dashboard' },
+  { path: '/login', name: 'Login', component: LoginView, meta: { guest: true } },
+  { path: '/app/dashboard', name: 'Dashboard', component: DashboardView, meta: { requiresAuth: true } },
+  { path: '/app/catalog', name: 'Catalog', component: CatalogView, meta: { requiresAuth: true } },
+  { path: '/app/alerts', name: 'Alerts', component: AlertsView, meta: { requiresAuth: true } },
+  { path: '/app/products/:id', name: 'ProductDetail', component: ProductDetailView, meta: { requiresAuth: true } },
+  { path: '/app/billing', name: 'Billing', component: BillingView, meta: { requiresAuth: true } },
+  { path: '/app/settings', name: 'Settings', component: SettingsAndBillingView, meta: { requiresAuth: true } },
+  { path: '/app/checkout/:paymentId', name: 'CheckoutEmulator', component: CheckoutEmulatorView, meta: { requiresAuth: true } },
+  { path: '/admin', name: 'AdminConsole', component: AdminConsoleView, meta: { requiresAuth: true, requiresAdmin: true } },
 ]
 
 const router = createRouter({
@@ -56,18 +29,21 @@ const router = createRouter({
   routes,
 })
 
-router.beforeEach((to) => {
+router.beforeEach(async (to, from, next) => {
   const auth = useAuthStore()
-  if (to.meta.requiresAuth && !auth.isAuthenticated) {
-    return { name: 'login' }
+  if (auth.accessToken && !auth.user) {
+    await auth.fetchMe()
   }
-  if (to.meta.guestOnly && auth.isAuthenticated) {
-    return { name: 'dashboard' }
+  if (to.meta.requiresAuth && !auth.isAuthenticated) {
+    return next('/login')
   }
   if (to.meta.requiresAdmin && !auth.isAdmin) {
-    return { name: 'dashboard' }
+    return next('/app/dashboard')
   }
-  return true
+  if (to.meta.guest && auth.isAuthenticated) {
+    return next('/app/dashboard')
+  }
+  next()
 })
 
 export default router

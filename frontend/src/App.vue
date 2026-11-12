@@ -1,18 +1,29 @@
 <template>
-  <div class="min-h-screen flex flex-col">
-    <NavbarTerminal />
+  <div class="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100 transition-colors duration-200">
+    <NavbarTerminal v-if="auth.isAuthenticated" />
     <main class="flex-1">
       <router-view />
     </main>
-    <footer class="border-t border-ink bg-paper-card py-4 px-4 mt-12 font-mono text-[11px] text-ink-muted">
-      <div class="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-2">
-        <span>PULSE//PRICE v2.0 — Курсовой проект по СУБД (PostgreSQL 16 + FastAPI + Redis + Celery + Vue 3)</span>
-        <span>Все 27 Use Cases (UC-01..UC-27) реализованы</span>
+    <footer class="border-t border-slate-200/80 dark:border-slate-800/80 bg-white dark:bg-slate-900 py-5 px-6 text-xs text-slate-500 dark:text-slate-400">
+      <div class="max-w-7xl mx-auto flex flex-col sm:flex-row justify-between items-center gap-2">
+        <div class="flex items-center gap-2 font-medium text-slate-700 dark:text-slate-300">
+          <span class="w-2 h-2 rounded-full bg-indigo-600"></span>
+          <span>PulsePrice — Сервис мониторинга цен и аналитики маркетплейсов</span>
+        </div>
+        <div>© {{ new Date().getFullYear() }} PulsePrice. Все права защищены.</div>
       </div>
     </footer>
   </div>
 </template>
 
 <script setup>
+import { onMounted } from 'vue'
+import { useAuthStore } from './stores/auth'
 import NavbarTerminal from './components/NavbarTerminal.vue'
+
+const auth = useAuthStore()
+
+onMounted(() => {
+  auth.initTheme()
+})
 </script>

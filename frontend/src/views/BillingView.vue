@@ -1,0 +1,329 @@
+<template>
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
+    <!-- Заголовок -->
+    <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+      <div>
+        <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
+          Тарифные планы и оплата
+        </h1>
+        <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
+          Управляйте подпиской, расширяйте лимиты отслеживаемых товаров и просматривайте историю платежей
+        </p>
+      </div>
+      <div class="flex items-center gap-3">
+        <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Текущий статус:</span>
+        <span
+          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold"
+          :class="isPro
+            ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60'
+            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'"
+        >
+          <span class="w-2 h-2 rounded-full" :class="isPro ? 'bg-amber-500' : 'bg-slate-400'"></span>
+          {{ isPro ? 'PRO План активен' : 'Базовый план (Free)' }}
+        </span>
+      </div>
+    </div>
+
+    <!-- Сообщения -->
+    <div v-if="msg" class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-sm flex items-center justify-between">
+      <span>{{ msg }}</span>
+      <button @click="msg = ''" class="text-xs underline ml-4">Закрыть</button>
+    </div>
+    <div v-if="err" class="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300 text-sm flex items-center justify-between">
+      <span>{{ err }}</span>
+      <button @click="err = ''" class="text-xs underline ml-4">Закрыть</button>
+    </div>
+
+    <!-- Сравнение тарифов -->
+    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+      <!-- Базовый тариф -->
+      <div class="saas-card p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden">
+        <div>
+          <div class="flex items-center justify-between">
+            <h2 class="text-xl font-bold text-slate-900 dark:text-white">Базовый (Free)</h2>
+            <span class="badge-neutral">Для старта</span>
+          </div>
+          <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">
+            Отлично подходит для знакомства с сервисом и отслеживания самых нужных покупок.
+          </p>
+          <div class="mt-6 flex items-baseline gap-1">
+            <span class="text-4xl font-extrabold text-slate-900 dark:text-white">0 ₽</span>
+            <span class="text-sm text-slate-500 dark:text-slate-400">/ навсегда</span>
+          </div>
+
+          <ul class="mt-6 space-y-3 text-sm text-slate-600 dark:text-slate-300">
+            <li class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-emerald-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+              <span>Отслеживание до <strong>5 товаров</strong> одновременно</span>
+            </li>
+            <li class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-emerald-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+              <span>История цен и графики динамики</span>
+            </li>
+            <li class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-emerald-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+              <span>Уведомления о снижении цены в Telegram</span>
+            </li>
+            <li class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-emerald-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+              <span>Анализ отзывов и выявление плюсов и минусов</span>
+            </li>
+            <li class="flex items-center gap-2.5 text-slate-400 dark:text-slate-500">
+              <svg class="w-5 h-5 text-slate-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+              <span>Экспорт аналитики в CSV / JSON без ограничений</span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800">
+          <button
+            disabled
+            class="w-full py-2.5 px-4 rounded-xl text-sm font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-default"
+          >
+            {{ isPro ? 'Включено в ваш тариф' : 'Ваш текущий тариф' }}
+          </button>
+        </div>
+      </div>
+
+      <!-- PRO тариф -->
+      <div class="saas-card p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden border-2 border-indigo-600 dark:border-indigo-500 shadow-md">
+        <div class="absolute top-0 right-0 bg-indigo-600 text-white text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-bl-xl">
+          Популярный выбор
+        </div>
+
+        <div>
+          <div class="flex items-center justify-between pr-28">
+            <h2 class="text-xl font-bold text-slate-900 dark:text-white">Профессиональный (PRO)</h2>
+          </div>
+          <p class="mt-2 text-sm text-slate-500 dark:text-slate-400">
+            Для активных покупателей и селлеров: расширенные лимиты, глубокая аналитика и экспорт отчетов.
+          </p>
+          <div class="mt-6 flex items-baseline gap-2">
+            <span class="text-4xl font-extrabold text-indigo-600 dark:text-indigo-400">490 ₽</span>
+            <span class="text-sm text-slate-500 dark:text-slate-400">/ 30 дней</span>
+          </div>
+
+          <ul class="mt-6 space-y-3 text-sm text-slate-600 dark:text-slate-300">
+            <li class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+              <span>Отслеживание до <strong>100 товаров</strong> одновременно</span>
+            </li>
+            <li class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+              <span>Приоритетное обновление цен и остатков на складах</span>
+            </li>
+            <li class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+              <span>Математический прогноз цен на 7 дней вперед</span>
+            </li>
+            <li class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+              <span>Интеграция по Webhook с внешними системами</span>
+            </li>
+            <li class="flex items-center gap-2.5">
+              <svg class="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+              </svg>
+              <span>Полная выгрузка истории цен в <strong>CSV и JSON</strong></span>
+            </li>
+          </ul>
+        </div>
+
+        <div class="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 space-y-3">
+          <div v-if="auth.user?.subscription_expires_at" class="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between">
+            <span>Подписка оплачена до:</span>
+            <span class="font-semibold text-slate-800 dark:text-slate-200">{{ formatDate(auth.user.subscription_expires_at) }}</span>
+          </div>
+          <button
+            @click="startCheckout"
+            :disabled="loadingCheckout"
+            class="btn-primary w-full py-3"
+          >
+            {{ loadingCheckout ? 'Переход к оплате...' : (isPro ? 'Продлить PRO еще на 30 дней (490 ₽)' : 'Подключить PRO за 490 ₽') }}
+          </button>
+        </div>
+      </div>
+    </div>
+
+    <!-- Статистика использования лимитов -->
+    <div class="saas-card p-6">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div>
+          <h3 class="text-base font-semibold text-slate-900 dark:text-white">Использование квоты товаров</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Вы отслеживаете {{ trackedCount }} из {{ maxLimit }} доступных товаров по вашему тарифу
+          </p>
+        </div>
+        <span class="text-sm font-bold text-indigo-600 dark:text-indigo-400">
+          {{ trackedCount }} / {{ maxLimit }}
+        </span>
+      </div>
+      <div class="mt-3 w-full h-2.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+        <div
+          class="h-full bg-indigo-600 dark:bg-indigo-500 rounded-full transition-all duration-300"
+          :style="{ width: `${Math.min(100, Math.round((trackedCount / maxLimit) * 100))}%` }"
+        ></div>
+      </div>
+    </div>
+
+    <!-- История платежей -->
+    <div class="saas-card overflow-hidden">
+      <div class="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
+        <div>
+          <h3 class="text-base font-semibold text-slate-900 dark:text-white">История операций</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">Все созданные счета и оплаты подписки</p>
+        </div>
+        <button @click="loadHistory" class="btn-secondary text-xs py-1.5 px-3">
+          Обновить
+        </button>
+      </div>
+
+      <div v-if="payments.length === 0" class="p-8 text-center text-sm text-slate-500 dark:text-slate-400">
+        У вас пока нет платежных операций.
+      </div>
+
+      <div v-else class="overflow-x-auto">
+        <table class="w-full text-left border-collapse">
+          <thead>
+            <tr class="border-b border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-900/50">
+              <th class="py-3 px-6">Дата</th>
+              <th class="py-3 px-6">Номер транзакции</th>
+              <th class="py-3 px-6">Тариф</th>
+              <th class="py-3 px-6">Сумма</th>
+              <th class="py-3 px-6">Статус</th>
+              <th class="py-3 px-6 text-right">Действие</th>
+            </tr>
+          </thead>
+          <tbody class="divide-y divide-slate-200/60 dark:divide-slate-800/80 text-sm">
+            <tr v-for="tx in payments" :key="tx.id" class="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors">
+              <td class="py-3.5 px-6 text-slate-600 dark:text-slate-300 whitespace-nowrap">
+                {{ formatDate(tx.created_at) }}
+              </td>
+              <td class="py-3.5 px-6 font-mono text-xs text-slate-500 dark:text-slate-400">
+                {{ tx.external_payment_id }}
+              </td>
+              <td class="py-3.5 px-6 font-medium text-slate-900 dark:text-white">
+                PRO Подписка ({{ tx.subscription_days }} дн.)
+              </td>
+              <td class="py-3.5 px-6 font-semibold text-slate-900 dark:text-white">
+                {{ Number(tx.amount).toLocaleString('ru-RU') }} {{ tx.currency }}
+              </td>
+              <td class="py-3.5 px-6">
+                <span
+                  v-if="tx.status === 'succeeded'"
+                  class="badge-success"
+                >
+                  Оплачено
+                </span>
+                <span
+                  v-else-if="tx.status === 'pending'"
+                  class="badge-warning"
+                >
+                  Ожидает оплаты
+                </span>
+                <span
+                  v-else
+                  class="badge-danger"
+                >
+                  Отменен
+                </span>
+              </td>
+              <td class="py-3.5 px-6 text-right">
+                <router-link
+                  v-if="tx.status === 'pending'"
+                  :to="`/app/checkout/${tx.external_payment_id}?amount=${tx.amount}`"
+                  class="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  Перейти к оплате →
+                </router-link>
+                <span v-else class="text-xs text-slate-400">—</span>
+              </td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
+import { useAuthStore } from '../stores/auth'
+import api from '../api/client'
+
+const auth = useAuthStore()
+const router = useRouter()
+
+const payments = ref([])
+const trackedCount = ref(0)
+const loadingCheckout = ref(false)
+const msg = ref('')
+const err = ref('')
+
+const isPro = computed(() => ['pro_user', 'admin'].includes(auth.user?.role_name))
+const maxLimit = computed(() => auth.user?.max_tracked_products || 5)
+
+function formatDate(val) {
+  if (!val) return '—'
+  return new Date(val).toLocaleString('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+}
+
+async function loadHistory() {
+  try {
+    const [payRes, prodRes] = await Promise.all([
+      api.get('/payments/history'),
+      api.get('/products/tracked'),
+    ])
+    payments.value = payRes.data || []
+    trackedCount.value = (prodRes.data || []).length
+  } catch (e) {
+    console.error(e)
+  }
+}
+
+async function startCheckout() {
+  loadingCheckout.value = true
+  err.value = ''
+  try {
+    const { data } = await api.post('/payments/checkout', {
+      plan: 'pro_monthly',
+      subscription_days: 30,
+    })
+    router.push(`/app/checkout/${data.external_payment_id}?amount=${data.amount}`)
+  } catch (e) {
+    err.value = e.response?.data?.detail || 'Не удалось создать счет на оплату'
+  } finally {
+    loadingCheckout.value = false
+  }
+}
+
+onMounted(async () => {
+  await auth.fetchMe()
+  await loadHistory()
+})
+</script>

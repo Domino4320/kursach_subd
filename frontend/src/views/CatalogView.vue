@@ -1,0 +1,122 @@
+<template>
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div>
+        <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Каталог товаров в системе</h1>
+        <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+          Все карточки товаров, которые были спарсены с маркетплейсов и доступны для отслеживания
+        </p>
+      </div>
+      <router-link to="/app/dashboard" class="btn-primary !text-xs">
+        + Добавить новый товар по ссылке
+      </router-link>
+    </div>
+
+    <div v-if="loading" class="saas-card p-12 text-center text-sm text-slate-500">
+      Загрузка каталога...
+    </div>
+
+    <div v-else-if="catalog.length === 0" class="saas-card p-12 text-center space-y-3">
+      <div class="text-base font-semibold text-slate-900 dark:text-white">Каталог пока пуст</div>
+      <p class="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+        В системе нет предзагруженных фейковых товаров. Перейдите во вкладку «Мои товары» и добавьте любую реальную ссылку с Wildberries или Ozon.
+      </p>
+      <router-link to="/app/dashboard" class="btn-primary !text-xs mt-2">
+        Перейти к добавлению товара
+      </router-link>
+    </div>
+
+    <div v-else class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+      <div
+        v-for="p in catalog"
+        :key="p.id"
+        class="saas-card p-5 flex flex-col justify-between gap-4"
+      >
+        <div class="flex gap-4">
+          <img
+            :src="p.image_url"
+            :alt="p.title"
+            @error="onImgError"
+            class="w-20 h-24 object-cover rounded-xl border border-slate-200 dark:border-slate-700 bg-white shrink-0"
+          />
+          <div class="min-w-0 flex-1">
+            <div class="flex items-center gap-2 text-xs text-slate-400 mb-1">
+              <span class="uppercase font-semibold text-indigo-600 dark:text-indigo-400">{{ p.marketplace_name }}</span>
+              <span>•</span>
+              <span class="font-mono">#{{ p.article }}</span>
+            </div>
+            <router-link
+              :to="`/app/product/${p.id}`"
+              class="font-semibold text-sm text-slate-900 dark:text-white hover:text-indigo-600 line-clamp-2"
+            >
+              {{ p.title }}
+            </router-link>
+            <div class="text-xs text-slate-500 mt-1">{{ p.brand }} • ★ {{ p.rating }} ({{ p.reviews_count }})</div>
+            <div class="text-lg font-bold text-slate-900 dark:text-white mt-2">
+              {{ formatRub(p.current_price) }}
+            </div>
+          </div>
+        </div>
+
+        <div class="flex items-center gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+          <router-link :to="`/app/product/${p.id}`" class="btn-secondary flex-1 !py-2 !text-xs">
+            Аналитика
+          </router-link>
+          <button
+            v-if="!p.is_tracked_by_me"
+            @click="quickTrack(p)"
+            class="btn-primary flex-1 !py-2 !text-xs"
+          >
+            Отслеживать
+          </button>
+          <span
+            v-else
+            class="px-3 py-2 text-xs font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 rounded-xl"
+          >
+            В вашем списке ✓
+          </span>
+        </div>
+      </div>
+    </div>
+  </div>
+</template>
+
+<script setup>
+import { onMounted, ref } from 'vue'
+import api from '../api/client'
+import { useAuthStore } from '../stores/auth'
+
+const auth = useAuthStore()
+const loading = ref(true)
+const catalog = ref([])
+
+const onImgError = (e) => {
+  e.target.src = 'https://placehold.co/200x240/e2e8f0/475569?text=WB'
+}
+
+const fetchCatalog = async () => {
+  loading.value = true
+  try {
+    const res = await api.get('/products/catalog')
+    catalog.value = res.data
+  } finally {
+    loading.value = false
+  }
+}
+
+const quickTrack = async (p) => {
+  await api.post('/products/track', {
+    marketplace_code: p.marketplace_code,
+    article: p.article,
+  })
+  await fetchCatalog()
+  await auth.fetchMe()
+}
+
+const formatRub = (v) =>
+  new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 }).format(v || 0)
+
+onMounted(() => {
+  fetchCatalog()
+})
+</script>

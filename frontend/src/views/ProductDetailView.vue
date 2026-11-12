@@ -1,306 +1,347 @@
 <template>
-  <div class="max-w-7xl mx-auto px-4 py-8 space-y-8">
-    <div class="flex items-center justify-between">
-      <router-link to="/app/dashboard" class="btn-secondary">
-        ← Назад к радару товаров
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
+    <!-- Навигация назад и выбор периода -->
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <router-link to="/app/dashboard" class="btn-secondary !py-2 !text-xs">
+        ← К списку товаров
       </router-link>
-      <div class="flex items-center gap-2 font-mono text-xs">
-        <span>Период анализа:</span>
+
+      <div class="inline-flex p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs font-medium">
         <button
-          v-for="d in [14, 30, 60]"
+          v-for="d in [14, 30, 60, 90]"
           :key="d"
           @click="changePeriod(d)"
-          :class="periodDays === d ? 'bg-ink text-white' : 'bg-paper-card text-ink'"
-          class="px-3 py-1 border border-ink font-semibold"
+          :class="periodDays === d ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'"
+          class="px-3 py-1.5 rounded-lg transition-all"
         >
-          {{ d }} дн.
+          {{ d }} дней
         </button>
       </div>
     </div>
 
-    <div v-if="loading" class="terminal-card p-12 text-center font-mono text-sm">
-      Загрузка аналитического досье товара...
+    <div v-if="loading" class="saas-card p-12 text-center text-sm text-slate-500">
+      Загрузка карточки товара и расчет аналитики...
     </div>
 
     <template v-else-if="product">
-      <!-- Главная карточка товара и индикатор фейковой скидки (UC-14) -->
-      <div class="terminal-card p-6 grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <div class="lg:col-span-3 flex items-center justify-center">
+      <!-- Шапка товара -->
+      <div class="saas-card p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+        <div class="lg:col-span-3 flex justify-center">
           <img
-            :src="product.image_url || 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=500&q=80'"
+            :src="product.image_url"
             :alt="product.title"
-            class="w-full max-w-[240px] aspect-square object-cover border border-ink bg-white"
+            @error="onImgError"
+            class="w-44 h-52 object-cover rounded-2xl border border-slate-200 dark:border-slate-800 bg-white"
           />
         </div>
 
-        <div class="lg:col-span-9 flex flex-col justify-between space-y-4">
-          <div>
-            <div class="flex flex-wrap items-center gap-2 mb-2 font-mono text-xs">
-              <span class="px-2 py-0.5 bg-ink text-white font-bold uppercase">
-                {{ product.marketplace_name }} ({{ product.marketplace_code }})
-              </span>
-              <span class="px-2 py-0.5 bg-paper-muted border border-ink">
-                Артикул: #{{ product.article }}
-              </span>
-              <span v-if="product.category_name" class="px-2 py-0.5 bg-paper-muted border border-ink">
-                {{ product.category_name }}
-              </span>
-              <span class="px-2 py-0.5 bg-paper-muted border border-ink">
-                ★ {{ product.rating }} ({{ product.reviews_count }} отзывов)
-              </span>
-            </div>
-
-            <h1 class="font-sans text-2xl font-bold tracking-tight mb-3">{{ product.title }}</h1>
-
-            <!-- Баннер детекции фейковых скидок (UC-14) -->
-            <div
-              v-if="analytics?.is_fake_discount"
-              class="p-3.5 bg-signal-amberBg border-2 border-signal-amber text-ink font-mono text-xs flex flex-wrap items-center justify-between gap-2"
-            >
-              <div>
-                <strong class="text-signal-amber uppercase">[UC-14 // ТРИГГЕР trg_sync_product_on_price_insert] ВНИМАНИЕ: ИСКУССТВЕННАЯ СКИДКА!</strong>
-                <div class="mt-0.5">
-                  Продавец указал зачеркнутую цену <strong>{{ formatRub(product.original_price) }}</strong>, но 60-дневная историческая медиана составляет <strong>{{ formatRub(analytics.median_price) }}</strong>.
-                  Реальное отклонение от медианы: <strong>{{ analytics.real_discount_pct > 0 ? `-${analytics.real_discount_pct}%` : `+${Math.abs(analytics.real_discount_pct)}% (дороже обычного)` }}</strong>.
-                </div>
-              </div>
-            </div>
-            <div
-              v-else
-              class="p-3 bg-signal-greenBg border border-signal-green text-signal-green font-mono text-xs"
-            >
-              <strong>[UC-14 // ЧЕСТНАЯ ЦЕНА]</strong> Зачеркнутая цена не завышена относительно исторической медианы ({{ formatRub(analytics?.median_price) }}). Реальная выгода к медиане: <strong>{{ analytics?.real_discount_pct }}%</strong>.
-            </div>
+        <div class="lg:col-span-9 space-y-4">
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 font-semibold uppercase">
+              {{ product.marketplace_name }}
+            </span>
+            <span class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-mono">
+              Артикул: {{ product.article }}
+            </span>
+            <span v-if="product.category_name" class="px-2.5 py-1 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300">
+              {{ product.category_name }}
+            </span>
+            <span v-if="product.reviews_count > 0" class="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 font-medium">
+              ★ {{ product.rating }} ({{ product.reviews_count }} отзывов)
+            </span>
           </div>
 
-          <!-- Экспорт истории цен и аналитики (UC-15) -->
-          <div class="pt-4 border-t border-ink flex flex-wrap items-center justify-between gap-4">
-            <div class="font-mono">
-              <div class="text-[10px] uppercase text-ink-muted">Актуальная котировка</div>
-              <div class="text-3xl font-bold">
+          <h1 class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white leading-snug">
+            {{ product.title }}
+          </h1>
+
+          <!-- Индикатор честности скидки -->
+          <div
+            v-if="analytics?.is_fake_discount"
+            class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200"
+          >
+            <span class="font-semibold">Внимание: признак завышенной старой цены.</span>
+            Зачеркнутая цена продавца ({{ formatRub(product.original_price) }}) существенно превышает медианную цену за 60 дней ({{ formatRub(analytics.median_price) }}).
+          </div>
+          <div
+            v-else
+            class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-800/60 text-xs text-emerald-800 dark:text-emerald-300"
+          >
+            <span class="font-semibold">Честная цена:</span> текущая стоимость соответствует реальной исторической динамике (медиана — {{ formatRub(analytics?.median_price) }}).
+          </div>
+
+          <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div class="text-xs text-slate-400">Актуальная стоимость</div>
+              <div class="text-3xl font-bold text-slate-900 dark:text-white mt-0.5">
                 {{ formatRub(product.current_price) }}
-                <span v-if="product.original_price" class="text-sm text-ink-faint line-through font-normal ml-2">
+                <span v-if="product.original_price" class="text-sm text-slate-400 line-through font-normal ml-2">
                   {{ formatRub(product.original_price) }}
                 </span>
               </div>
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-              <span class="font-mono text-xs text-ink-muted mr-1">[UC-15 Экспорт]:</span>
-              <button @click="downloadExport('csv')" class="btn-secondary !py-1.5 !px-3">
-                ⬇ CSV
-              </button>
-              <button @click="downloadExport('json')" class="btn-secondary !py-1.5 !px-3">
-                ⬇ JSON
-              </button>
-              <button @click="downloadExport('pdf')" class="btn-secondary !py-1.5 !px-3">
-                ⬇ PDF
-              </button>
-              <a :href="product.url" target="_blank" rel="noopener" class="btn-primary !py-1.5">
+              <a :href="product.url" target="_blank" rel="noopener" class="btn-primary !text-xs">
                 Открыть на {{ product.marketplace_name }} ↗
               </a>
             </div>
           </div>
-          <div v-if="exportError" class="font-mono text-xs text-signal-red">
-            {{ exportError }}
-          </div>
         </div>
       </div>
 
-      <!-- UC-08: Базовая аналитика (Min, Max, Avg, Median) из хранимой функции fn_get_product_price_analytics -->
-      <div v-if="analytics" class="space-y-2">
-        <div class="flex items-center justify-between font-mono text-xs">
-          <span>
-            <strong>[UC-08] Статистическая выжимка</strong> (SQL-функция <code>fn_get_product_price_analytics</code>)
-          </span>
-          <span class="badge-mono bg-paper-card">
-            Источник: {{ analytics.from_redis_cache ? '⚡ REDIS CACHE (RAM)' : '🐘 POSTGRESQL ENGINE' }}
-          </span>
+      <!-- Вкладки разделов аналитики товара -->
+      <div class="border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 overflow-x-auto text-sm font-medium">
+        <button
+          v-for="t in productTabs"
+          :key="t.id"
+          @click="activeTab = t.id"
+          :class="activeTab === t.id ? 'border-b-2 border-indigo-600 text-indigo-600 dark:text-indigo-400 font-semibold' : 'text-slate-500 hover:text-slate-800 dark:hover:text-slate-200'"
+          class="px-4 py-3 whitespace-nowrap transition-all"
+        >
+          {{ t.label }}
+        </button>
+      </div>
+
+      <!-- ВКЛАДКА 1: График истории цен и базовые показатели -->
+      <div v-if="activeTab === 'overview'" class="space-y-6">
+        <div v-if="analytics" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
+          <div class="saas-card p-4">
+            <div class="text-xs text-slate-500">Минимальная цена</div>
+            <div class="text-lg font-bold text-emerald-600 dark:text-emerald-400 mt-1">{{ formatRub(analytics.min_price) }}</div>
+          </div>
+          <div class="saas-card p-4">
+            <div class="text-xs text-slate-500">Максимальная цена</div>
+            <div class="text-lg font-bold text-rose-600 dark:text-rose-400 mt-1">{{ formatRub(analytics.max_price) }}</div>
+          </div>
+          <div class="saas-card p-4">
+            <div class="text-xs text-slate-500">Средняя цена</div>
+            <div class="text-lg font-bold text-slate-900 dark:text-white mt-1">{{ formatRub(analytics.avg_price) }}</div>
+          </div>
+          <div class="saas-card p-4">
+            <div class="text-xs text-slate-500">Медианная цена</div>
+            <div class="text-lg font-bold text-indigo-600 dark:text-indigo-400 mt-1">{{ formatRub(analytics.median_price) }}</div>
+          </div>
+          <div class="saas-card p-4 col-span-2 sm:col-span-1">
+            <div class="text-xs text-slate-500">Разброс (волатильность)</div>
+            <div class="text-lg font-bold text-slate-900 dark:text-white mt-1">±{{ formatRub(analytics.std_deviation) }}</div>
+          </div>
         </div>
 
-        <div class="grid grid-cols-2 md:grid-cols-5 gap-4 font-mono">
-          <div class="terminal-card p-4">
-            <div class="text-[11px] text-ink-muted uppercase">Минимум ({{ periodDays }}д)</div>
-            <div class="text-xl font-bold text-signal-green mt-1">{{ formatRub(analytics.min_price) }}</div>
+        <div class="saas-card p-6 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 class="text-base font-bold text-slate-900 dark:text-white">Динамика цены за {{ periodDays }} дней</h2>
+              <p class="text-xs text-slate-500">Точек наблюдения: {{ historyPoints.length }}</p>
+            </div>
           </div>
-          <div class="terminal-card p-4">
-            <div class="text-[11px] text-ink-muted uppercase">Максимум ({{ periodDays }}д)</div>
-            <div class="text-xl font-bold text-signal-red mt-1">{{ formatRub(analytics.max_price) }}</div>
-          </div>
-          <div class="terminal-card p-4">
-            <div class="text-[11px] text-ink-muted uppercase">Средняя цена</div>
-            <div class="text-xl font-bold mt-1">{{ formatRub(analytics.avg_price) }}</div>
-          </div>
-          <div class="terminal-card p-4">
-            <div class="text-[11px] text-ink-muted uppercase">Медиана (PERCENTILE_CONT)</div>
-            <div class="text-xl font-bold text-signal-orange mt-1">{{ formatRub(analytics.median_price) }}</div>
-          </div>
-          <div class="terminal-card p-4 col-span-2 md:col-span-1">
-            <div class="text-[11px] text-ink-muted uppercase">Волатильность (σ)</div>
-            <div class="text-xl font-bold mt-1">±{{ formatRub(analytics.std_deviation) }}</div>
-          </div>
+
+          <PriceChart
+            :history-points="historyPoints"
+            :forecast-points="[]"
+            :median-price="analytics?.median_price"
+            :target-price="product.target_price ? Number(product.target_price) : null"
+          />
         </div>
       </div>
 
-      <!-- UC-09 & UC-13: График истории цен и математический прогноз на 7 дней -->
-      <div class="terminal-card p-6 space-y-4">
-        <div class="flex flex-wrap items-center justify-between gap-4 border-b border-ink pb-4">
+      <!-- ВКЛАДКА 2: Прогноз динамики цен (7 дней) -->
+      <div v-if="activeTab === 'forecast'" class="saas-card p-6 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <span class="badge-mono bg-ink text-white mr-2">UC-09 & UC-13</span>
-            <h2 class="inline font-sans font-bold text-lg">
-              Временной ряд истории цен и линейный регрессионный прогноз (7 дней)
-            </h2>
+            <h2 class="text-lg font-bold text-slate-900 dark:text-white">Прогноз цены на ближайшие 7 дней</h2>
+            <p class="text-xs text-slate-500 mt-0.5">
+              Математическая трендовая модель на основе накопленной истории цен и волатильности
+            </p>
           </div>
-
-          <div class="flex items-center gap-3">
-            <span v-if="forecast" class="badge-mono bg-signal-orange text-white">
-              Вердикт: {{ forecast.recommendation_label }} ({{ forecast.trend_slope_per_day_rub > 0 ? '+' : '' }}{{ forecast.trend_slope_per_day_rub }} ₽/день)
-            </span>
-            <button
-              @click="loadForecast"
-              :disabled="loadingForecast"
-              class="btn-primary !py-1.5"
-            >
-              {{ loadingForecast ? 'Расчет модели...' : 'Построить прогноз на 7 дней [UC-13]' }}
-            </button>
-          </div>
+          <button @click="loadForecast" :disabled="loadingForecast" class="btn-primary !text-xs">
+            {{ loadingForecast ? 'Расчет...' : 'Рассчитать прогноз' }}
+          </button>
         </div>
 
-        <div v-if="forecastError" class="p-3 bg-signal-amberBg border border-signal-amber font-mono text-xs text-ink">
+        <div v-if="forecastError" class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800 text-xs text-amber-800 dark:text-amber-200">
           {{ forecastError }}
-          <router-link v-if="!auth.isPremium" to="/app/settings" class="underline font-bold ml-2">
-            Активировать тариф PRO →
+          <router-link v-if="!auth.isPremium" to="/app/billing" class="font-semibold underline ml-2">
+            Перейти на тариф PRO →
           </router-link>
         </div>
 
-        <PriceChart
-          :history-points="historyPoints"
-          :forecast-points="forecast?.forecast_points || []"
-          :median-price="analytics?.median_price"
-          :target-price="product.target_price ? Number(product.target_price) : null"
-        />
+        <template v-if="forecast">
+          <div class="p-4 rounded-xl bg-indigo-50/70 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900 flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <div class="text-xs text-slate-500">Рекомендация системы:</div>
+              <div class="text-base font-bold text-indigo-600 dark:text-indigo-400 mt-0.5">
+                {{ forecast.recommendation_label }}
+              </div>
+            </div>
+            <div class="text-xs text-slate-600 dark:text-slate-300">
+              Среднесуточный тренд: <strong>{{ forecast.trend_slope_per_day_rub > 0 ? '+' : '' }}{{ forecast.trend_slope_per_day_rub }} ₽/день</strong>
+            </div>
+          </div>
+
+          <PriceChart
+            :history-points="historyPoints"
+            :forecast-points="forecast.forecast_points"
+            :median-price="analytics?.median_price"
+            :target-price="product.target_price ? Number(product.target_price) : null"
+          />
+
+          <div class="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-3 pt-2">
+            <div
+              v-for="fp in forecast.forecast_points"
+              :key="fp.day_offset"
+              class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/70 dark:border-slate-700 text-xs"
+            >
+              <div class="text-slate-400">{{ fp.forecast_date }}</div>
+              <div class="font-bold text-sm text-slate-900 dark:text-white mt-1">{{ formatRub(fp.predicted_price) }}</div>
+              <div class="text-[10px] text-slate-400 mt-0.5">
+                {{ formatRub(fp.lower_bound) }} – {{ formatRub(fp.upper_bound) }}
+              </div>
+            </div>
+          </div>
+        </template>
       </div>
 
-      <!-- Две колонки: ИИ-выжимка по отзывам (UC-12) и Поиск выгодных аналогов (UC-11) -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        <!-- UC-12: ИИ-выжимка по отзывам -->
-        <div class="lg:col-span-6 terminal-card p-6 flex flex-col justify-between space-y-4">
+      <!-- ВКЛАДКА 3: ИИ-выжимка по отзывам покупателей -->
+      <div v-if="activeTab === 'ai'" class="saas-card p-6 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <div class="flex items-center justify-between border-b border-ink pb-3 mb-4">
-              <div>
-                <span class="badge-mono bg-signal-orange text-white mr-2">UC-12 // PRO</span>
-                <h3 class="inline font-sans font-bold text-base">ИИ-выжимка по отзывам покупателей</h3>
+            <h2 class="text-lg font-bold text-slate-900 dark:text-white">Анализ отзывов покупателей</h2>
+            <p class="text-xs text-slate-500 mt-0.5">
+              Автоматическое выделение главных плюсов, минусов и общего вывода по реальным отзывам о товаре
+            </p>
+          </div>
+          <button
+            @click="generateAiSummary(!!aiSummary)"
+            :disabled="loadingAi"
+            class="btn-primary !text-xs"
+          >
+            {{ loadingAi ? 'Анализируем отзывы...' : (aiSummary ? 'Обновить анализ' : 'Сформировать отчет по отзывам') }}
+          </button>
+        </div>
+
+        <div v-if="aiError" class="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-xs text-rose-600 dark:text-rose-300">
+          {{ aiError }}
+        </div>
+
+        <div v-if="!aiSummary && !loadingAi && !aiError" class="p-10 text-center text-sm text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+          Нажмите кнопку «Сформировать отчет по отзывам», чтобы загрузить отзывы покупателей с маркетплейса и получить сводку.
+        </div>
+
+        <div v-if="aiSummary" class="space-y-5">
+          <div class="flex flex-wrap items-center justify-between gap-3 p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 text-xs">
+            <span>Обработано отзывов: <strong>{{ aiSummary.reviews_analyzed_count }}</strong></span>
+            <span class="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300 font-semibold">
+              Индекс одобрения: {{ aiSummary.sentiment_score }} из 100
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
+            <div class="p-4 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30 border border-emerald-200/70 dark:border-emerald-900/60 space-y-2">
+              <div class="font-semibold text-emerald-700 dark:text-emerald-400 text-sm">Достоинства товара</div>
+              <ul class="space-y-1.5 list-disc list-inside text-slate-700 dark:text-slate-200">
+                <li v-for="(pro, i) in aiSummary.pros_list" :key="'pro-' + i">{{ pro }}</li>
+              </ul>
+            </div>
+
+            <div class="p-4 rounded-xl bg-rose-50/60 dark:bg-rose-950/30 border border-rose-200/70 dark:border-rose-900/60 space-y-2">
+              <div class="font-semibold text-rose-700 dark:text-rose-400 text-sm">На что обратить внимание</div>
+              <ul class="space-y-1.5 list-disc list-inside text-slate-700 dark:text-slate-200">
+                <li v-for="(con, i) in aiSummary.cons_list" :key="'con-' + i">{{ con }}</li>
+              </ul>
+            </div>
+          </div>
+
+          <div class="p-4 rounded-xl bg-slate-900 text-slate-100 text-xs leading-relaxed">
+            <div class="text-[11px] uppercase tracking-wider text-indigo-400 font-semibold mb-1">Итоговое резюме</div>
+            <p>{{ aiSummary.verdict }}</p>
+          </div>
+        </div>
+      </div>
+
+      <!-- ВКЛАДКА 4: Поиск выгодных аналогов -->
+      <div v-if="activeTab === 'alternatives'" class="saas-card p-6 space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 class="text-lg font-bold text-slate-900 dark:text-white">Более выгодные аналоги в категории</h2>
+            <p class="text-xs text-slate-500 mt-0.5">
+              Подборка похожих товаров с более высоким индексом выгоды (соотношение цены, рейтинга и числа отзывов)
+            </p>
+          </div>
+          <button @click="loadAlternatives" :disabled="loadingAlt" class="btn-secondary !text-xs">
+            {{ loadingAlt ? 'Поиск...' : 'Обновить подборку' }}
+          </button>
+        </div>
+
+        <div v-if="altError" class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 text-xs text-amber-800 dark:text-amber-200">
+          {{ altError }}
+        </div>
+
+        <div v-else-if="alternatives.length === 0" class="p-10 text-center text-sm text-slate-400 border border-dashed border-slate-200 dark:border-slate-800 rounded-xl">
+          {{ altMessage || 'В этой категории пока нет других отслеживаемых товаров с лучшим соотношением цена/качество.' }}
+        </div>
+
+        <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
+          <div
+            v-for="cand in alternatives"
+            :key="cand.candidate_id"
+            class="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4"
+          >
+            <div class="min-w-0 flex-1">
+              <div class="flex items-center gap-2 text-xs text-slate-400 mb-1">
+                <span class="uppercase font-semibold text-indigo-600">{{ cand.marketplace_code }}</span>
+                <span>#{{ cand.article }}</span>
+                <span>• ★ {{ cand.rating }} ({{ cand.reviews_count }})</span>
               </div>
-              <button
-                @click="generateAiSummary(!!aiSummary)"
-                :disabled="loadingAi"
-                class="btn-dark !py-1 !px-3"
+              <router-link
+                :to="`/app/product/${cand.candidate_id}`"
+                class="font-semibold text-sm text-slate-900 dark:text-white hover:text-indigo-600 block truncate"
               >
-                {{ loadingAi ? 'Анализ отзывов...' : (aiSummary ? 'Обновить выжимку' : 'Сгенерировать ИИ-отчет') }}
-              </button>
-            </div>
-
-            <div v-if="aiError" class="p-3 bg-signal-redBg border border-signal-red font-mono text-xs text-signal-red">
-              {{ aiError }}
-            </div>
-
-            <div v-if="!aiSummary && !loadingAi" class="p-8 text-center font-mono text-xs text-ink-muted border border-dashed border-ink">
-              Нажмите «Сгенерировать ИИ-отчет» для сбора отзывов и выделения главных плюсов, минусов и вердикта нейросетью (без VPN в РФ/РБ + долговечный кэш в таблице <code>product_reviews_summary</code>).
-            </div>
-
-            <div v-if="aiSummary" class="space-y-4 font-mono text-xs">
-              <div class="flex flex-wrap items-center justify-between gap-2 bg-paper-muted p-2.5 border border-ink">
-                <span>Провайдер: <strong>{{ aiSummary.llm_model }}</strong></span>
-                <span>Проанализировано: <strong>{{ aiSummary.reviews_analyzed_count }} отз.</strong></span>
-                <span class="badge-mono bg-signal-green text-white">
-                  Sentiment: {{ aiSummary.sentiment_score }}/100
-                </span>
+                {{ cand.title }}
+              </router-link>
+              <div class="text-xs text-emerald-600 dark:text-emerald-400 font-medium mt-1">
+                Индекс выгоды: {{ cand.candidate_value_score }} (исходный: {{ cand.source_value_score }})
               </div>
+            </div>
 
-              <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div class="p-3 bg-signal-greenBg border border-signal-green">
-                  <div class="font-bold text-signal-green uppercase mb-2">+ Главные плюсы:</div>
-                  <ul class="space-y-1.5 list-disc list-inside text-ink">
-                    <li v-for="(pro, i) in aiSummary.pros_list" :key="'pro-' + i">{{ pro }}</li>
-                  </ul>
-                </div>
-
-                <div class="p-3 bg-signal-redBg border border-signal-red">
-                  <div class="font-bold text-signal-red uppercase mb-2">− Выявленные минусы:</div>
-                  <ul class="space-y-1.5 list-disc list-inside text-ink">
-                    <li v-for="(con, i) in aiSummary.cons_list" :key="'con-' + i">{{ con }}</li>
-                  </ul>
-                </div>
-              </div>
-
-              <div class="p-3.5 bg-ink text-paper-card border border-ink">
-                <div class="text-[10px] uppercase text-signal-orange font-bold mb-1">Итоговый вердикт нейросети:</div>
-                <p class="leading-relaxed">{{ aiSummary.verdict }}</p>
+            <div class="text-right shrink-0">
+              <div class="text-base font-bold text-slate-900 dark:text-white">{{ formatRub(cand.current_price) }}</div>
+              <div v-if="cand.price_saving_rub > 0" class="text-xs text-emerald-600 font-medium">
+                Дешевле на {{ formatRub(cand.price_saving_rub) }}
               </div>
             </div>
           </div>
         </div>
+      </div>
 
-        <!-- UC-11: Поиск и рекомендация более выгодных аналогов -->
-        <div class="lg:col-span-6 terminal-card p-6 flex flex-col justify-between space-y-4">
-          <div>
-            <div class="flex items-center justify-between border-b border-ink pb-3 mb-4">
-              <div>
-                <span class="badge-mono bg-ink text-white mr-2">UC-11 // PRO</span>
-                <h3 class="inline font-sans font-bold text-base">Более выгодные аналоги (Value Score)</h3>
-              </div>
-              <button
-                @click="loadAlternatives"
-                :disabled="loadingAlt"
-                class="btn-secondary !py-1 !px-3"
-              >
-                {{ loadingAlt ? 'Поиск...' : 'Найти аналоги [UC-11]' }}
-              </button>
-            </div>
+      <!-- ВКЛАДКА 5: Экспорт отчетов -->
+      <div v-if="activeTab === 'export'" class="saas-card p-6 space-y-5">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900 dark:text-white">Экспорт истории цен и аналитики</h2>
+          <p class="text-xs text-slate-500 mt-0.5">
+            Скачайте полный отчет с историей котировок, расчетной медианой и экстремумами за выбранный период ({{ periodDays }} дней)
+          </p>
+        </div>
 
-            <div v-if="altError" class="p-3 bg-signal-amberBg border border-signal-amber font-mono text-xs">
-              {{ altError }}
-            </div>
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <button @click="downloadExport('csv')" class="saas-card p-5 text-left hover:border-indigo-500 transition-all">
+            <div class="font-bold text-sm text-slate-900 dark:text-white">Таблица CSV (Excel)</div>
+            <p class="text-xs text-slate-500 mt-1">Удобно для построения собственных таблиц и сводных графиков</p>
+          </button>
 
-            <div v-if="!alternativesLoaded && !loadingAlt" class="p-8 text-center font-mono text-xs text-ink-muted border border-dashed border-ink">
-              Нажмите «Найти аналоги» для запуска хранимой функции <code>fn_find_better_alternatives</code>, ранжирующей товары категории по комплексному Индексу выгоды (цена + рейтинг + отзывы).
-            </div>
+          <button @click="downloadExport('json')" class="saas-card p-5 text-left hover:border-indigo-500 transition-all">
+            <div class="font-bold text-sm text-slate-900 dark:text-white">Структурированный JSON</div>
+            <p class="text-xs text-slate-500 mt-1">Машиночитаемый формат со всеми метаданными и точками цен</p>
+          </button>
 
-            <div v-else-if="alternatives.length === 0 && alternativesLoaded" class="p-6 text-center font-mono text-xs text-ink-muted">
-              {{ altMessage || 'Аналогов с лучшим соотношением цена/качество не найдено' }}
-            </div>
+          <button @click="downloadExport('pdf')" class="saas-card p-5 text-left hover:border-indigo-500 transition-all">
+            <div class="font-bold text-sm text-slate-900 dark:text-white">Печатный отчет PDF</div>
+            <p class="text-xs text-slate-500 mt-1">Готовый документ с ключевыми показателями по товару</p>
+          </button>
+        </div>
 
-            <div v-else class="space-y-3">
-              <div
-                v-for="cand in alternatives"
-                :key="cand.candidate_id"
-                class="p-3 bg-white border border-ink flex items-center justify-between gap-3 font-mono text-xs"
-              >
-                <div class="min-w-0 flex-1">
-                  <div class="flex items-center gap-2 mb-0.5">
-                    <span class="px-1.5 py-0.2 bg-ink text-white text-[10px] uppercase">{{ cand.marketplace_code }}</span>
-                    <span class="text-ink-muted">#{{ cand.article }} • ★ {{ cand.rating }} ({{ cand.reviews_count }})</span>
-                    <span class="badge-mono bg-signal-greenBg text-signal-green border-signal-green">
-                      Score: {{ cand.candidate_value_score }} (vs {{ cand.source_value_score }})
-                    </span>
-                  </div>
-                  <router-link
-                    :to="`/app/product/${cand.candidate_id}`"
-                    class="font-sans font-bold text-sm hover:text-signal-orange block truncate"
-                  >
-                    {{ cand.title }}
-                  </router-link>
-                </div>
-
-                <div class="text-right shrink-0">
-                  <div class="font-bold text-base">{{ formatRub(cand.current_price) }}</div>
-                  <div v-if="cand.price_saving_rub > 0" class="text-[11px] text-signal-green font-semibold">
-                    Выгода: −{{ formatRub(cand.price_saving_rub) }} (−{{ cand.price_saving_pct }}%)
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
+        <div v-if="exportError" class="text-xs text-rose-600 dark:text-rose-400">
+          {{ exportError }}
         </div>
       </div>
     </template>
@@ -316,6 +357,15 @@ import { useAuthStore } from '../stores/auth'
 
 const route = useRoute()
 const auth = useAuthStore()
+
+const productTabs = [
+  { id: 'overview', label: 'Обзор и график цен' },
+  { id: 'forecast', label: 'Прогноз на 7 дней' },
+  { id: 'ai', label: 'Отзывы и ИИ-выжимка' },
+  { id: 'alternatives', label: 'Выгодные аналоги' },
+  { id: 'export', label: 'Экспорт данных' },
+]
+const activeTab = ref('overview')
 
 const periodDays = ref(30)
 const loading = ref(true)
@@ -333,18 +383,20 @@ const aiError = ref('')
 
 const loadingAlt = ref(false)
 const alternatives = ref([])
-const alternativesLoaded = ref(false)
 const altMessage = ref('')
 const altError = ref('')
 
 const exportError = ref('')
+
+const onImgError = (e) => {
+  e.target.src = 'https://placehold.co/300x360/e2e8f0/475569?text=Product'
+}
 
 const loadCoreData = async () => {
   const pid = route.params.id
   loading.value = true
   forecast.value = null
   aiSummary.value = null
-  alternativesLoaded.value = false
   try {
     const [detailRes, basicRes, histRes] = await Promise.all([
       api.get(`/products/${pid}/detail`),
@@ -354,11 +406,6 @@ const loadCoreData = async () => {
     product.value = detailRes.data
     analytics.value = basicRes.data
     historyPoints.value = histRes.data.points
-
-    if (auth.isPremium) {
-      loadForecast()
-      loadAlternatives()
-    }
   } finally {
     loading.value = false
   }
@@ -399,7 +446,7 @@ const generateAiSummary = async (forceRefresh = false) => {
     })
     aiSummary.value = res.data
   } catch (err) {
-    aiError.value = err.response?.data?.detail || 'Ошибка генерации ИИ-выжимки'
+    aiError.value = err.response?.data?.detail || 'Не удалось проанализировать отзывы'
   } finally {
     loadingAi.value = false
   }
@@ -412,9 +459,8 @@ const loadAlternatives = async () => {
     const res = await api.get(`/analytics/${route.params.id}/alternatives`)
     alternatives.value = res.data.alternatives
     altMessage.value = res.data.message
-    alternativesLoaded.value = true
   } catch (err) {
-    altError.value = err.response?.data?.detail || 'Ошибка поиска аналогов'
+    altError.value = err.response?.data?.detail || 'Поиск аналогов доступен на тарифе PRO'
   } finally {
     loadingAlt.value = false
   }
@@ -435,12 +481,17 @@ const downloadExport = async (fmt) => {
     link.click()
     link.remove()
   } catch (err) {
-    exportError.value = 'Экспорт аналитики доступен только пользователям с тарифом PRO (UC-15).'
+    exportError.value = err.response?.data?.detail || 'Экспорт данных доступен на тарифе PRO.'
   }
 }
 
 const formatRub = (v) =>
   new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 }).format(v || 0)
+
+watch(activeTab, (tab) => {
+  if (tab === 'forecast' && !forecast.value) loadForecast()
+  if (tab === 'alternatives' && !alternatives.value.length) loadAlternatives()
+})
 
 watch(() => route.params.id, () => {
   if (route.params.id) loadCoreData()

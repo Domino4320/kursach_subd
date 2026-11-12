@@ -1,129 +1,170 @@
 <template>
-  <div class="min-h-[calc(100vh-6rem)] flex items-center justify-center px-4 py-10">
-    <div class="w-full max-w-4xl grid grid-cols-1 lg:grid-cols-12 terminal-card overflow-hidden">
-      <!-- Левая техническая колонка -->
-      <div class="lg:col-span-5 bg-ink text-paper-card p-8 flex flex-col justify-between border-b lg:border-b-0 lg:border-r border-ink">
-        <div>
-          <div class="inline-block px-2 py-1 bg-signal-orange text-white font-mono text-[11px] font-bold uppercase mb-4">
-            КУРСОВОЙ ПРОЕКТ ПО СУБД // UC-01 & UC-02
-          </div>
-          <h1 class="font-sans text-2xl font-bold tracking-tight mb-3">
-            Швейцарский терминал мониторинга цен маркетплейсов
-          </h1>
-          <p class="text-xs text-zinc-300 font-mono leading-relaxed mb-6">
-            Отслеживание динамики цен Wildberries и Ozon, автоматическая детекция фейковых скидок триггерами PostgreSQL, регрессионный прогноз и ИИ-анализ отзывов без VPN.
-          </p>
+  <div class="min-h-[calc(100vh-5rem)] flex items-center justify-center px-4 py-12">
+    <div class="w-full max-w-md saas-card p-8">
+      <!-- Шапка -->
+      <div class="text-center mb-8">
+        <div class="w-12 h-12 rounded-2xl bg-indigo-600 text-white font-bold text-lg flex items-center justify-center mx-auto mb-3 shadow-md shadow-indigo-500/20">
+          PP
         </div>
-
-        <!-- Быстрый вход под демо-аккаунтами для защиты курсовой -->
-        <div class="border border-zinc-700 bg-zinc-900/90 p-4">
-          <div class="font-mono text-[11px] text-signal-orange uppercase font-bold mb-2">
-            ⚡ Демо-аккаунты в 1 клик (для защиты):
-          </div>
-          <div class="space-y-2">
-            <button
-              type="button"
-              @click="quickLogin('admin@pulseprice.ru', 'Admin123!')"
-              class="w-full text-left px-3 py-2 bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 font-mono text-xs flex items-center justify-between transition"
-            >
-              <span><strong>ROOT ADMIN</strong> (UC-23..27)</span>
-              <span class="text-signal-orange">admin@pulseprice.ru →</span>
-            </button>
-            <button
-              type="button"
-              @click="quickLogin('pro@pulseprice.ru', 'Premium123!')"
-              class="w-full text-left px-3 py-2 bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 font-mono text-xs flex items-center justify-between transition"
-            >
-              <span><strong>PRO АНАЛИТИК</strong> (UC-11..15)</span>
-              <span class="text-emerald-400">pro@pulseprice.ru →</span>
-            </button>
-            <button
-              type="button"
-              @click="quickLogin('free@pulseprice.ru', 'User123!')"
-              class="w-full text-left px-3 py-2 bg-zinc-800 hover:bg-zinc-700 border border-zinc-600 font-mono text-xs flex items-center justify-between transition"
-            >
-              <span><strong>FREE ТАРИФ</strong> (UC-03..10)</span>
-              <span class="text-zinc-300">free@pulseprice.ru →</span>
-            </button>
-          </div>
-        </div>
+        <h1 class="text-2xl font-bold text-slate-900 dark:text-white">
+          {{ step === 'verify' ? 'Подтверждение почты' : (mode === 'login' ? 'Вход в аккаунт' : 'Создание аккаунта') }}
+        </h1>
+        <p class="text-sm text-slate-500 dark:text-slate-400 mt-1">
+          {{
+            step === 'verify'
+              ? `Мы отправили 6-значный код на ${email}`
+              : 'Сервис отслеживания цен и аналитики маркетплейсов'
+          }}
+        </p>
       </div>
 
-      <!-- Правая колонка с формой входа / регистрации -->
-      <div class="lg:col-span-7 p-8 bg-paper-card">
-        <div class="flex border-b border-ink mb-6 font-mono text-xs uppercase">
-          <button
-            type="button"
-            @click="mode = 'login'; errorMsg = ''"
-            :class="mode === 'login' ? 'bg-ink text-white font-bold' : 'text-ink-muted hover:text-ink'"
-            class="px-5 py-2.5 border-r border-ink transition"
-          >
-            [UC-02] Вход в систему
-          </button>
-          <button
-            type="button"
-            @click="mode = 'register'; errorMsg = ''"
-            :class="mode === 'register' ? 'bg-ink text-white font-bold' : 'text-ink-muted hover:text-ink'"
-            class="px-5 py-2.5 transition"
-          >
-            [UC-01] Регистрация
-          </button>
-        </div>
-
-        <div
-          v-if="errorMsg"
-          class="mb-5 p-3 bg-signal-redBg border border-signal-red text-signal-red font-mono text-xs"
+      <!-- Переключатель Вход / Регистрация -->
+      <div v-if="step === 'form'" class="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl mb-6 text-sm font-medium">
+        <button
+          type="button"
+          @click="mode = 'login'; errorMsg = ''"
+          :class="mode === 'login' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'"
+          class="py-2 rounded-lg transition-all"
         >
-          <strong>ОШИБКА ДОСТУПА:</strong> {{ errorMsg }}
+          Вход
+        </button>
+        <button
+          type="button"
+          @click="mode = 'register'; errorMsg = ''"
+          :class="mode === 'register' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'"
+          class="py-2 rounded-lg transition-all"
+        >
+          Регистрация
+        </button>
+      </div>
+
+      <!-- Сообщение об ошибке -->
+      <div
+        v-if="errorMsg"
+        class="mb-5 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-300 text-xs leading-relaxed"
+      >
+        {{ errorMsg }}
+      </div>
+
+      <!-- ШАГ 1: Форма входа или регистрации -->
+      <form v-if="step === 'form'" @submit.prevent="handleSubmit" class="space-y-4">
+        <div v-if="mode === 'register'">
+          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Ваше имя</label>
+          <input
+            v-model="fullName"
+            type="text"
+            required
+            placeholder="Александр Иванов"
+            class="input-field"
+          />
         </div>
 
-        <form @submit.prevent="handleSubmit" class="space-y-4">
-          <div v-if="mode === 'register'">
-            <label class="block font-mono text-xs uppercase font-semibold mb-1">Имя / Позывной аналитика</label>
-            <input
-              v-model="fullName"
-              type="text"
-              required
-              placeholder="Руслан (Аналитик)"
-              class="input-terminal"
-            />
+        <div>
+          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Электронная почта</label>
+          <input
+            v-model="email"
+            type="email"
+            required
+            placeholder="name@example.com"
+            class="input-field"
+          />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Пароль</label>
+          <input
+            v-model="password"
+            type="password"
+            required
+            placeholder="••••••••"
+            class="input-field"
+          />
+        </div>
+
+        <!-- Индикатор сложности пароля при регистрации -->
+        <div v-if="mode === 'register'" class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-800 space-y-2.5">
+          <div class="flex items-center justify-between text-xs">
+            <span class="text-slate-500 dark:text-slate-400">Надежность пароля:</span>
+            <span :class="strengthMeta.textColor" class="font-semibold">{{ strengthMeta.label }}</span>
           </div>
 
-          <div>
-            <label class="block font-mono text-xs uppercase font-semibold mb-1">Электронная почта (Email)</label>
-            <input
-              v-model="email"
-              type="email"
-              required
-              placeholder="analyst@pulseprice.ru"
-              class="input-terminal"
-            />
+          <div class="grid grid-cols-4 gap-1.5">
+            <div
+              v-for="n in 4"
+              :key="n"
+              class="h-1.5 rounded-full transition-colors duration-200"
+              :class="n <= passwordScore ? strengthMeta.barColor : 'bg-slate-200 dark:bg-slate-700'"
+            ></div>
           </div>
 
-          <div>
-            <label class="block font-mono text-xs uppercase font-semibold mb-1">Пароль (мин. 8 символов, буквы и цифры)</label>
-            <input
-              v-model="password"
-              type="password"
-              required
-              placeholder="••••••••"
-              class="input-terminal"
-            />
-          </div>
+          <ul class="grid grid-cols-2 gap-1.5 text-[11px] pt-1">
+            <li :class="checks.length ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'" class="flex items-center gap-1">
+              <span>{{ checks.length ? '✓' : '•' }}</span> Минимум 8 символов
+            </li>
+            <li :class="checks.letters ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'" class="flex items-center gap-1">
+              <span>{{ checks.letters ? '✓' : '•' }}</span> Заглавные и строчные
+            </li>
+            <li :class="checks.digits ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'" class="flex items-center gap-1">
+              <span>{{ checks.digits ? '✓' : '•' }}</span> Минимум одна цифра
+            </li>
+            <li :class="checks.special ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'" class="flex items-center gap-1">
+              <span>{{ checks.special ? '✓' : '•' }}</span> Спецсимвол (!@#$%)
+            </li>
+          </ul>
+        </div>
 
-          <div class="pt-2">
-            <button type="submit" :disabled="submitting" class="btn-primary w-full !py-3">
-              {{ submitting ? 'Выполняется запрос...' : (mode === 'login' ? 'Авторизоваться и получить JWT →' : 'Создать аккаунт (Роль Free) →') }}
-            </button>
-          </div>
-        </form>
-      </div>
+        <button
+          type="submit"
+          :disabled="submitting || (mode === 'register' && passwordScore < 2)"
+          class="btn-primary w-full !py-3 mt-2"
+        >
+          {{ submitting ? 'Подождите...' : (mode === 'login' ? 'Войти в систему' : 'Продолжить и подтвердить почту') }}
+        </button>
+      </form>
+
+      <!-- ШАГ 2: Подтверждение почты по 6-значному коду -->
+      <form v-else @submit.prevent="handleVerifyCode" class="space-y-4">
+        <div
+          v-if="previewCode"
+          class="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800/80 text-xs text-indigo-900 dark:text-indigo-200"
+        >
+          <div class="font-medium mb-1">Входящее письмо (локальный почтовый бокс):</div>
+          <div>Ваш код подтверждения: <strong class="font-mono text-base tracking-widest text-indigo-600 dark:text-indigo-400">{{ previewCode }}</strong></div>
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            6-значный код из письма
+          </label>
+          <input
+            v-model="verificationCode"
+            type="text"
+            maxlength="6"
+            required
+            placeholder="123456"
+            class="input-field text-center font-mono text-lg tracking-[0.4em]"
+          />
+        </div>
+
+        <button type="submit" :disabled="submitting || verificationCode.length < 6" class="btn-primary w-full !py-3">
+          {{ submitting ? 'Проверка...' : 'Подтвердить и войти' }}
+        </button>
+
+        <div class="flex items-center justify-between text-xs pt-2">
+          <button type="button" @click="step = 'form'" class="text-slate-500 hover:text-slate-700 dark:hover:text-slate-300">
+            ← Изменить почту
+          </button>
+          <button type="button" @click="handleResend" class="text-indigo-600 dark:text-indigo-400 font-medium hover:underline">
+            Отправить код повторно
+          </button>
+        </div>
+      </form>
     </div>
   </div>
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 
@@ -131,11 +172,42 @@ const auth = useAuthStore()
 const router = useRouter()
 
 const mode = ref('login')
-const email = ref('pro@pulseprice.ru')
-const password = ref('Premium123!')
-const fullName = ref('Руслан Аналитик')
+const step = ref('form')
+const email = ref('')
+const password = ref('')
+const fullName = ref('')
+const verificationCode = ref('')
+const previewCode = ref('')
 const submitting = ref(false)
 const errorMsg = ref('')
+
+const checks = computed(() => {
+  const p = password.value || ''
+  return {
+    length: p.length >= 8,
+    letters: /[a-zа-я]/.test(p) && /[A-ZА-Я]/.test(p),
+    digits: /\d/.test(p),
+    special: /[^A-Za-zА-Яа-я0-9]/.test(p),
+  }
+})
+
+const passwordScore = computed(() => {
+  if (!password.value) return 0
+  let s = 0
+  if (checks.value.length) s++
+  if (/[A-Za-zА-Яа-я]/.test(password.value) && checks.value.digits) s++
+  if (checks.value.letters) s++
+  if (checks.value.special || password.value.length >= 12) s++
+  return s
+})
+
+const strengthMeta = computed(() => {
+  const s = passwordScore.value
+  if (s <= 1) return { label: 'Слабый', barColor: 'bg-rose-500', textColor: 'text-rose-500' }
+  if (s === 2) return { label: 'Средний', barColor: 'bg-amber-500', textColor: 'text-amber-500' }
+  if (s === 3) return { label: 'Хороший', barColor: 'bg-emerald-500', textColor: 'text-emerald-500' }
+  return { label: 'Надежный', barColor: 'bg-emerald-600', textColor: 'text-emerald-600 dark:text-emerald-400' }
+})
 
 const handleSubmit = async () => {
   errorMsg.value = ''
@@ -143,13 +215,22 @@ const handleSubmit = async () => {
   try {
     if (mode.value === 'login') {
       await auth.login(email.value, password.value)
+      router.push('/app/dashboard')
     } else {
-      await auth.register(email.value, fullName.value, password.value)
+      const res = await auth.register(email.value, fullName.value, password.value)
+      previewCode.value = res.verification_code_preview || ''
+      verificationCode.value = res.verification_code_preview || ''
+      step.value = 'verify'
     }
-    router.push('/app/dashboard')
   } catch (err) {
     const detail = err.response?.data?.detail
-    if (Array.isArray(detail)) {
+    if (typeof detail === 'string' && detail.startsWith('EMAIL_NOT_VERIFIED:')) {
+      const parts = detail.split(':')
+      previewCode.value = parts[1] || ''
+      verificationCode.value = parts[1] || ''
+      step.value = 'verify'
+      errorMsg.value = parts.slice(2).join(':')
+    } else if (Array.isArray(detail)) {
       errorMsg.value = detail.map((d) => d.msg).join('; ')
     } else {
       errorMsg.value = detail || 'Не удалось выполнить запрос'
@@ -159,10 +240,27 @@ const handleSubmit = async () => {
   }
 }
 
-const quickLogin = async (demoEmail, demoPass) => {
-  email.value = demoEmail
-  password.value = demoPass
-  mode.value = 'login'
-  await handleSubmit()
+const handleVerifyCode = async () => {
+  errorMsg.value = ''
+  submitting.value = true
+  try {
+    await auth.verifyEmail(email.value, verificationCode.value)
+    router.push('/app/dashboard')
+  } catch (err) {
+    errorMsg.value = err.response?.data?.detail || 'Неверный код подтверждения'
+  } finally {
+    submitting.value = false
+  }
+}
+
+const handleResend = async () => {
+  errorMsg.value = ''
+  try {
+    const res = await auth.resendVerification(email.value)
+    previewCode.value = res.verification_code_preview || ''
+    verificationCode.value = res.verification_code_preview || ''
+  } catch (err) {
+    errorMsg.value = err.response?.data?.detail || 'Не удалось отправить код повторно'
+  }
 }
 </script>
