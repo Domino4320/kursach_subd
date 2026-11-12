@@ -1,203 +1,175 @@
 <template>
-  <div class="max-w-7xl mx-auto px-4 py-8 space-y-8">
-    <!-- Верхняя панель сводки и добавления товара (UC-04) -->
-    <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-      <!-- Карточка добавления товара на отслеживание -->
-      <div class="lg:col-span-8 terminal-card p-6">
-        <div class="flex flex-wrap items-center justify-between gap-2 pb-4 mb-4 border-b border-ink">
-          <div>
-            <span class="badge-mono bg-signal-orange text-white border-ink mr-2">UC-04</span>
-            <h2 class="inline font-sans font-bold text-lg">Добавить товар на отслеживание</h2>
-          </div>
-          <div class="flex gap-1 font-mono text-xs">
-            <button
-              type="button"
-              @click="inputMode = 'url'"
-              :class="inputMode === 'url' ? 'bg-ink text-white' : 'bg-paper-muted text-ink'"
-              class="px-3 py-1 border border-ink"
-            >
-              По прямой ссылке (URL)
-            </button>
-            <button
-              type="button"
-              @click="inputMode = 'article'"
-              :class="inputMode === 'article' ? 'bg-ink text-white' : 'bg-paper-muted text-ink'"
-              class="px-3 py-1 border border-ink"
-            >
-              По артикулу и МП
-            </button>
-          </div>
-        </div>
-
-        <form @submit.prevent="handleAddProduct" class="space-y-4">
-          <div class="grid grid-cols-1 md:grid-cols-12 gap-3">
-            <div v-if="inputMode === 'url'" class="md:col-span-8">
-              <label class="block font-mono text-[11px] uppercase text-ink-muted mb-1">
-                Ссылка на карточку Wildberries или Ozon
-              </label>
-              <input
-                v-model="trackForm.url"
-                type="url"
-                required
-                placeholder="https://www.wildberries.ru/catalog/149283712/detail.aspx"
-                class="input-terminal"
-              />
-            </div>
-
-            <template v-else>
-              <div class="md:col-span-3">
-                <label class="block font-mono text-[11px] uppercase text-ink-muted mb-1">Маркетплейс</label>
-                <select v-model="trackForm.marketplace_code" class="input-terminal">
-                  <option value="wb">Wildberries (WB)</option>
-                  <option value="ozon">Ozon</option>
-                </select>
-              </div>
-              <div class="md:col-span-5">
-                <label class="block font-mono text-[11px] uppercase text-ink-muted mb-1">Артикул товара</label>
-                <input
-                  v-model="trackForm.article"
-                  type="text"
-                  required
-                  placeholder="Например: 311849205"
-                  class="input-terminal"
-                />
-              </div>
-            </template>
-
-            <div class="md:col-span-4">
-              <label class="block font-mono text-[11px] uppercase text-ink-muted mb-1">
-                Желаемая целевая цена (₽)
-              </label>
-              <input
-                v-model.number="trackForm.target_price"
-                type="number"
-                min="1"
-                placeholder="Авто (-7% от текущей)"
-                class="input-terminal"
-              />
-            </div>
-          </div>
-
-          <div class="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div class="flex flex-wrap items-center gap-2 font-mono text-[11px] text-ink-muted">
-              <span>Быстрые пресеты для теста скрапера:</span>
-              <button
-                type="button"
-                @click="fillPreset('https://www.wildberries.ru/catalog/192837465/detail.aspx', 24900)"
-                class="underline hover:text-signal-orange"
-              >
-                Bose QC Ultra (WB)
-              </button>
-              <span>•</span>
-              <button
-                type="button"
-                @click="fillPreset('https://www.ozon.ru/product/948573621/', 104990)"
-                class="underline hover:text-signal-orange"
-              >
-                iPhone 16 Pro (Ozon)
-              </button>
-              <span>•</span>
-              <button
-                type="button"
-                @click="fillPreset('https://www.wildberries.ru/catalog/384920115/detail.aspx', 12900)"
-                class="underline hover:text-signal-orange"
-              >
-                Новый артикул (Первичный парсинг)
-              </button>
-            </div>
-
-            <button type="submit" :disabled="adding" class="btn-primary">
-              {{ adding ? 'Парсинг карточки...' : '+ Поставить на радар' }}
-            </button>
-          </div>
-        </form>
-
-        <div
-          v-if="feedbackMsg"
-          :class="feedbackError ? 'bg-signal-redBg border-signal-red text-signal-red' : 'bg-signal-greenBg border-signal-green text-signal-green'"
-          class="mt-4 p-3 border font-mono text-xs"
-        >
-          {{ feedbackMsg }}
+  <div class="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
+    <!-- Верхние сводные карточки -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div class="saas-card p-5">
+        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Отслеживается товаров</div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span class="text-2xl font-bold text-slate-900 dark:text-white">{{ totalTracked }}</span>
+          <span class="text-xs text-slate-400">из {{ maxLimit }} доступных</span>
         </div>
       </div>
 
-      <!-- Сводная карточка тарифа и детектора скидок -->
-      <div class="lg:col-span-4 terminal-card p-6 flex flex-col justify-between bg-ink text-paper-card">
-        <div>
-          <div class="flex items-center justify-between mb-3">
-            <span class="font-mono text-xs uppercase text-zinc-400">Статус вашего радара</span>
-            <span class="badge-mono bg-signal-orange text-white border-white">
-              {{ auth.user?.role?.code?.toUpperCase() }}
-            </span>
-          </div>
-          <div class="font-mono text-3xl font-bold mb-1">
-            {{ totalTracked }} <span class="text-base font-normal text-zinc-400">/ {{ maxLimit }} товаров</span>
-          </div>
-          <p class="font-mono text-xs text-zinc-300 mb-4">
-            Контролируется триггером СУБД <code class="text-signal-orange">trg_check_tracking_limit</code>
-          </p>
-
-          <div class="grid grid-cols-2 gap-2 pt-3 border-t border-zinc-700 font-mono text-xs">
-            <div class="p-2.5 bg-zinc-900 border border-zinc-700">
-              <div class="text-zinc-400 text-[10px] uppercase">Целей достигнуто</div>
-              <div class="text-lg font-bold text-emerald-400">{{ targetReachedCount }}</div>
-            </div>
-            <div class="p-2.5 bg-zinc-900 border border-zinc-700">
-              <div class="text-zinc-400 text-[10px] uppercase">Фейковых скидок (UC-14)</div>
-              <div class="text-lg font-bold text-amber-400">{{ fakeDiscountsCount }}</div>
-            </div>
-          </div>
+      <div class="saas-card p-5">
+        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Достигли желаемой цены</div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span class="text-2xl font-bold text-emerald-600 dark:text-emerald-400">{{ targetReachedCount }}</span>
+          <span class="text-xs text-slate-400">позиций</span>
         </div>
+      </div>
 
-        <div class="mt-4 pt-3 border-t border-zinc-700 flex items-center justify-between">
-          <span class="font-mono text-[11px] text-zinc-300">
-            Telegram: <strong :class="auth.user?.telegram_linked ? 'text-emerald-400' : 'text-amber-400'">
-              {{ auth.user?.telegram_linked ? 'Привязан' : 'Не привязан' }}
-            </strong>
+      <div class="saas-card p-5">
+        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Искусственные скидки</div>
+        <div class="mt-2 flex items-baseline gap-2">
+          <span class="text-2xl font-bold text-amber-600 dark:text-amber-400">{{ fakeDiscountsCount }}</span>
+          <span class="text-xs text-slate-400">выявлено</span>
+        </div>
+      </div>
+
+      <div class="saas-card p-5 flex flex-col justify-between">
+        <div class="flex items-center justify-between">
+          <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Уведомления Telegram</span>
+          <span
+            :class="auth.user?.telegram_linked ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-400' : 'bg-amber-50 text-amber-600 dark:bg-amber-950/70 dark:text-amber-400'"
+            class="px-2 py-0.5 rounded-full text-[11px] font-semibold"
+          >
+            {{ auth.user?.telegram_linked ? 'Активны' : 'Не подключены' }}
           </span>
-          <router-link to="/app/settings" class="font-mono text-xs text-signal-orange underline">
-            Настроить / PRO →
-          </router-link>
         </div>
+        <router-link to="/app/settings" class="text-xs text-indigo-600 dark:text-indigo-400 font-medium hover:underline mt-2 inline-block">
+          Настроить каналы связи →
+        </router-link>
       </div>
     </div>
 
-    <!-- Панель фильтрации и поиска (UC-05, UC-14) -->
-    <div class="terminal-card p-4 flex flex-wrap items-center justify-between gap-4">
-      <div class="flex flex-wrap items-center gap-3 flex-1">
-        <span class="badge-mono bg-ink text-white">UC-05</span>
+    <!-- Карточка добавления товара на отслеживание -->
+    <div class="saas-card p-6">
+      <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
+        <div>
+          <h2 class="text-lg font-bold text-slate-900 dark:text-white">Добавить товар на отслеживание</h2>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            Вставьте ссылку на карточку товара Wildberries или Ozon либо укажите артикул вручную
+          </p>
+        </div>
+
+        <div class="inline-flex p-1 bg-slate-100 dark:bg-slate-800 rounded-xl text-xs font-medium">
+          <button
+            type="button"
+            @click="inputMode = 'url'"
+            :class="inputMode === 'url' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'"
+            class="px-3 py-1.5 rounded-lg transition-all"
+          >
+            По ссылке
+          </button>
+          <button
+            type="button"
+            @click="inputMode = 'article'"
+            :class="inputMode === 'article' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'"
+            class="px-3 py-1.5 rounded-lg transition-all"
+          >
+            По артикулу
+          </button>
+        </div>
+      </div>
+
+      <form @submit.prevent="handleAddProduct" class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+        <div v-if="inputMode === 'url'" class="md:col-span-6">
+          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            Ссылка на товар
+          </label>
+          <input
+            v-model="trackForm.url"
+            type="url"
+            required
+            placeholder="https://www.wildberries.ru/catalog/211695539/detail.aspx"
+            class="input-field"
+          />
+        </div>
+
+        <template v-else>
+          <div class="md:col-span-2">
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Маркетплейс</label>
+            <select v-model="trackForm.marketplace_code" class="input-field">
+              <option value="wb">Wildberries</option>
+              <option value="ozon">Ozon</option>
+            </select>
+          </div>
+          <div class="md:col-span-4">
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Артикул</label>
+            <input
+              v-model="trackForm.article"
+              type="text"
+              required
+              placeholder="Например: 211695539"
+              class="input-field"
+            />
+          </div>
+        </template>
+
+        <div class="md:col-span-3">
+          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            Желаемая цена (₽)
+          </label>
+          <input
+            v-model.number="trackForm.target_price"
+            type="number"
+            min="1"
+            placeholder="Необязательно"
+            class="input-field"
+          />
+        </div>
+
+        <div class="md:col-span-3">
+          <button type="submit" :disabled="adding" class="btn-primary w-full">
+            {{ adding ? 'Загрузка карточки...' : 'Начать отслеживание' }}
+          </button>
+        </div>
+      </form>
+
+      <div
+        v-if="feedbackMsg"
+        :class="feedbackError ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-300' : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'"
+        class="mt-4 p-3.5 rounded-xl border text-xs"
+      >
+        {{ feedbackMsg }}
+      </div>
+    </div>
+
+    <!-- Панель поиска и фильтрации -->
+    <div class="flex flex-wrap items-center justify-between gap-4">
+      <div class="flex flex-wrap items-center gap-4 flex-1">
         <input
           v-model="searchQuery"
           @input="fetchTrackedProducts"
           type="text"
-          placeholder="Фильтр по названию, бренду или артикулу..."
-          class="input-terminal max-w-sm !py-1.5"
+          placeholder="Поиск по названию, бренду или артикулу..."
+          class="input-field max-w-sm !py-2"
         />
-        <label class="inline-flex items-center gap-2 font-mono text-xs cursor-pointer select-none">
+        <label class="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
           <input
             v-model="onlyFakeDiscounts"
             @change="fetchTrackedProducts"
             type="checkbox"
-            class="w-4 h-4 accent-signal-orange"
+            class="w-4 h-4 rounded accent-indigo-600"
           />
-          <span>Только с искусственной («фейковой») скидкой [UC-14]</span>
+          <span>Показать товары с завышенной старой ценой</span>
         </label>
       </div>
 
-      <button @click="fetchTrackedProducts" class="btn-secondary !py-1.5">
-        Обновить котировки
+      <button @click="fetchTrackedProducts" class="btn-secondary !py-2 !text-xs">
+        Обновить список
       </button>
     </div>
 
-    <!-- Сетка отслеживаемых товаров -->
-    <div v-if="loading" class="p-12 text-center font-mono text-sm">
-      Загрузка котировок из представления <code class="font-bold">v_user_tracked_catalog_detailed</code>...
+    <!-- Список карточек товаров -->
+    <div v-if="loading" class="saas-card p-12 text-center text-sm text-slate-500">
+      Загрузка списка отслеживаемых товаров...
     </div>
 
-    <div v-else-if="trackedItems.length === 0" class="terminal-card p-12 text-center space-y-3">
-      <div class="font-sans font-bold text-lg">Список отслеживания пуст</div>
-      <p class="font-mono text-xs text-ink-muted">
-        Добавьте товар по ссылке выше или выберите позицию из глобального каталога ниже.
+    <div v-else-if="trackedItems.length === 0" class="saas-card p-12 text-center space-y-2">
+      <div class="text-base font-semibold text-slate-900 dark:text-white">У вас пока нет отслеживаемых товаров</div>
+      <p class="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+        Вставьте ссылку на любой товар Wildberries или Ozon в форму выше, чтобы получать уведомления о снижении цены и просматривать аналитику.
       </p>
     </div>
 
@@ -205,72 +177,73 @@
       <div
         v-for="item in trackedItems"
         :key="item.tracking_id"
-        class="terminal-card flex flex-col justify-between overflow-hidden group"
+        class="saas-card overflow-hidden flex flex-col justify-between hover:shadow-md transition-shadow"
       >
         <div>
-          <!-- Верхняя шапка карточки -->
-          <div class="px-4 py-2.5 bg-paper-muted border-b border-ink flex items-center justify-between font-mono text-xs">
+          <!-- Верхняя плашка карточки -->
+          <div class="px-5 py-3 bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
             <div class="flex items-center gap-2">
-              <span class="px-1.5 py-0.5 bg-ink text-white font-bold uppercase text-[10px]">
-                {{ item.marketplace_code }}
+              <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 font-semibold uppercase text-[11px]">
+                {{ item.marketplace_name }}
               </span>
-              <span class="text-ink-muted">#{{ item.article }}</span>
+              <span class="text-slate-400 font-mono">#{{ item.article }}</span>
             </div>
-            <div class="flex items-center gap-1.5">
-              <!-- Индикатор фейковой скидки (UC-14) -->
-              <span
-                v-if="item.is_fake_discount"
-                title="Зачеркнутая цена продавца завышена относительно 60-дневной медианы"
-                class="badge-mono bg-signal-amberBg text-signal-amber border-signal-amber"
-              >
-                ⚠ Фейк-скидка
-              </span>
-              <span
-                v-else
-                class="badge-mono bg-signal-greenBg text-signal-green border-signal-green"
-              >
-                ✓ Честная цена
-              </span>
-            </div>
+
+            <span
+              v-if="item.is_fake_discount"
+              class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/80 dark:text-amber-300 text-[11px] font-medium"
+            >
+              Искусственная скидка
+            </span>
+            <span
+              v-else
+              class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/80 dark:text-emerald-300 text-[11px] font-medium"
+            >
+              Честная цена
+            </span>
           </div>
 
-          <!-- Изображение и заголовок -->
-          <div class="p-4 flex gap-4">
+          <!-- Контент карточки -->
+          <div class="p-5 flex gap-4">
             <img
-              :src="item.image_url || 'https://images.unsplash.com/photo-1505740420928-5e560c06d30e?auto=format&fit=crop&w=300&q=80'"
+              :src="item.image_url"
               :alt="item.title"
-              class="w-20 h-20 object-cover border border-ink bg-white shrink-0"
+              @error="onImgError"
+              class="w-20 h-24 object-cover rounded-xl border border-slate-200 dark:border-slate-700 bg-white shrink-0"
             />
             <div class="min-w-0 flex-1">
-              <div class="font-mono text-[11px] uppercase text-ink-muted">{{ item.brand }} • ★ {{ item.rating }} ({{ item.reviews_count }})</div>
+              <div class="text-xs text-slate-400 mb-1">
+                {{ item.brand || 'Без бренда' }}
+                <span v-if="item.reviews_count > 0">• ★ {{ item.rating }} ({{ item.reviews_count }})</span>
+              </div>
               <router-link
                 :to="`/app/product/${item.product_id}`"
-                class="font-sans font-bold text-sm line-clamp-2 hover:text-signal-orange transition"
+                class="font-semibold text-sm text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 line-clamp-2 transition-colors"
               >
                 {{ item.title }}
               </router-link>
-              <div v-if="item.is_fake_discount" class="mt-1 font-mono text-[11px] text-signal-amber">
-                Реальная скидка к медиане: <strong>{{ item.real_discount_pct > 0 ? `-${item.real_discount_pct}%` : `+${Math.abs(item.real_discount_pct)}% дороже` }}</strong>
+              <div v-if="item.category_name" class="text-[11px] text-slate-400 mt-1 truncate">
+                {{ item.category_name }}
               </div>
             </div>
           </div>
 
-          <!-- Котировки цен -->
-          <div class="px-4 py-3 bg-white border-t border-b border-ink grid grid-cols-2 gap-2 font-mono">
+          <!-- Блок цен -->
+          <div class="px-5 py-3.5 bg-slate-50/50 dark:bg-slate-800/30 border-t border-b border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-3">
             <div>
-              <div class="text-[10px] uppercase text-ink-muted">Актуальная цена</div>
-              <div class="text-lg font-bold text-ink">
+              <div class="text-[11px] text-slate-400">Текущая цена</div>
+              <div class="text-lg font-bold text-slate-900 dark:text-white mt-0.5">
                 {{ formatRub(item.current_price) }}
-                <span v-if="item.original_price" class="text-xs text-ink-faint line-through font-normal ml-1">
+                <span v-if="item.original_price" class="text-xs text-slate-400 line-through font-normal ml-1">
                   {{ formatRub(item.original_price) }}
                 </span>
               </div>
             </div>
             <div class="text-right">
-              <div class="text-[10px] uppercase text-ink-muted">Ваш целевой порог</div>
+              <div class="text-[11px] text-slate-400">Желаемая цена</div>
               <div
-                :class="item.is_target_reached ? 'text-signal-green' : 'text-signal-orange'"
-                class="text-lg font-bold"
+                :class="item.is_target_reached ? 'text-emerald-600 dark:text-emerald-400' : 'text-indigo-600 dark:text-indigo-400'"
+                class="text-lg font-bold mt-0.5"
               >
                 {{ formatRub(item.target_price) }}
               </div>
@@ -278,64 +251,36 @@
           </div>
         </div>
 
-        <!-- Быстрое редактирование порога (UC-06) и переход к аналитике/удалению (UC-07) -->
-        <div class="p-4 bg-paper-card space-y-3">
+        <!-- Управление порогом и переход к аналитике -->
+        <div class="p-5 space-y-3">
           <div class="flex items-center gap-2">
             <input
               v-model.number="editThresholds[item.product_id]"
               type="number"
-              class="input-terminal !py-1 !text-xs"
+              class="input-field !py-1.5 !text-xs"
               :placeholder="String(item.target_price)"
             />
             <button
               @click="saveTargetPrice(item)"
-              class="btn-secondary !py-1 !px-2.5 shrink-0"
-              title="UC-06: Сохранить новый порог цены"
+              class="btn-secondary !py-1.5 !px-3 !text-xs shrink-0"
             >
-              UC-06 Изм.
+              Сохранить
             </button>
             <button
               @click="deleteTracked(item.product_id)"
-              class="btn-secondary !py-1 !px-2.5 !text-signal-red !border-signal-red shrink-0"
-              title="UC-07: Удалить из списка отслеживания"
+              class="btn-danger !py-1.5 !px-2.5 !text-xs shrink-0"
+              title="Удалить из отслеживания"
             >
-              ✕
+              Удалить
             </button>
           </div>
 
           <router-link
             :to="`/app/product/${item.product_id}`"
-            class="btn-dark w-full !py-2"
+            class="btn-primary w-full !py-2 !text-xs"
           >
-            Аналитика, ИИ-отзывы, Аналоги и Прогноз →
+            Открыть аналитику и историю цен →
           </router-link>
-        </div>
-      </div>
-    </div>
-
-    <!-- Секция отправленных алертов пользователя (UC-18, UC-19) -->
-    <div v-if="alertsLog.length > 0" class="terminal-card p-6">
-      <div class="flex items-center justify-between mb-4 pb-2 border-b border-ink">
-        <div>
-          <span class="badge-mono bg-signal-green text-white mr-2">UC-18 & UC-19</span>
-          <h3 class="inline font-sans font-bold text-base">Журнал сработавших ценовых и складских алертов</h3>
-        </div>
-        <span class="font-mono text-xs text-ink-muted">Защита от повторного спама активна</span>
-      </div>
-      <div class="space-y-2 max-h-60 overflow-y-auto font-mono text-xs">
-        <div
-          v-for="al in alertsLog"
-          :key="al.id"
-          class="p-3 bg-white border border-ink flex flex-wrap items-center justify-between gap-2"
-        >
-          <div>
-            <span class="font-bold text-signal-green mr-2">[{{ al.alert_type.toUpperCase() }}]</span>
-            <span>{{ al.product_title }} (#{{ al.article }})</span>
-            <span class="text-ink-muted ml-2">Новая цена: <strong>{{ formatRub(al.new_price) }}</strong> (Порог: {{ formatRub(al.target_price) }})</span>
-          </div>
-          <div class="text-ink-muted text-[11px]">
-            Канал: {{ al.channel_type }} • {{ new Date(al.sent_at).toLocaleString('ru-RU') }}
-          </div>
         </div>
       </div>
     </div>
@@ -368,10 +313,13 @@ const maxLimit = ref(5)
 const searchQuery = ref('')
 const onlyFakeDiscounts = ref(false)
 const editThresholds = reactive({})
-const alertsLog = ref([])
 
 const targetReachedCount = computed(() => trackedItems.value.filter((i) => i.is_target_reached).length)
 const fakeDiscountsCount = computed(() => trackedItems.value.filter((i) => i.is_fake_discount).length)
+
+const onImgError = (e) => {
+  e.target.src = 'https://placehold.co/200x240/e2e8f0/475569?text=WB'
+}
 
 const fetchTrackedProducts = async () => {
   loading.value = true
@@ -393,21 +341,6 @@ const fetchTrackedProducts = async () => {
   }
 }
 
-const fetchAlerts = async () => {
-  try {
-    const res = await api.get('/products/alerts/my')
-    alertsLog.value = res.data
-  } catch {
-    // ignore
-  }
-}
-
-const fillPreset = (url, price) => {
-  inputMode.value = 'url'
-  trackForm.url = url
-  trackForm.target_price = price
-}
-
 const handleAddProduct = async () => {
   feedbackMsg.value = ''
   feedbackError.value = false
@@ -422,7 +355,7 @@ const handleAddProduct = async () => {
             target_price: trackForm.target_price || undefined,
           }
     const res = await api.post('/products/track', payload)
-    feedbackMsg.value = `Товар «${res.data.title}» (#${res.data.article}) успешно поставлен на отслеживание!`
+    feedbackMsg.value = `Товар «${res.data.title}» (арт. ${res.data.article}) успешно добавлен в список отслеживания.`
     trackForm.url = ''
     trackForm.article = ''
     trackForm.target_price = null
@@ -430,7 +363,7 @@ const handleAddProduct = async () => {
     await auth.fetchMe()
   } catch (err) {
     feedbackError.value = true
-    feedbackMsg.value = err.response?.data?.detail || 'Ошибка при добавлении товара'
+    feedbackMsg.value = err.response?.data?.detail || 'Не удалось добавить товар'
   } finally {
     adding.value = false
   }
@@ -444,11 +377,11 @@ const saveTargetPrice = async (item) => {
       target_price: newTarget,
     })
     feedbackError.value = false
-    feedbackMsg.value = `[UC-06] Целевой порог для #${item.article} обновлен на ${formatRub(newTarget)}`
+    feedbackMsg.value = `Желаемая цена для «${item.title}» обновлена на ${formatRub(newTarget)}.`
     await fetchTrackedProducts()
   } catch (err) {
     feedbackError.value = true
-    feedbackMsg.value = err.response?.data?.detail || 'Не удалось обновить порог'
+    feedbackMsg.value = err.response?.data?.detail || 'Не удалось сохранить изменения'
   }
 }
 
@@ -456,12 +389,12 @@ const deleteTracked = async (productId) => {
   try {
     await api.delete(`/products/tracked/${productId}`)
     feedbackError.value = false
-    feedbackMsg.value = `[UC-07] Товар удален из отслеживания (триггер trg_handle_tracking_lifecycle актуализировал статус активности)`
+    feedbackMsg.value = 'Товар удален из вашего списка отслеживания.'
     await fetchTrackedProducts()
     await auth.fetchMe()
   } catch (err) {
     feedbackError.value = true
-    feedbackMsg.value = err.response?.data?.detail || 'Ошибка удаления'
+    feedbackMsg.value = err.response?.data?.detail || 'Ошибка при удалении'
   }
 }
 
@@ -470,6 +403,5 @@ const formatRub = (v) =>
 
 onMounted(() => {
   fetchTrackedProducts()
-  fetchAlerts()
 })
 </script>

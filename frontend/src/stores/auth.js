@@ -6,6 +6,7 @@ export const useAuthStore = defineStore('auth', {
     user: JSON.parse(localStorage.getItem('pulseprice_user') || 'null'),
     accessToken: localStorage.getItem('pulseprice_access_token') || null,
     refreshToken: localStorage.getItem('pulseprice_refresh_token') || null,
+    theme: localStorage.getItem('pulseprice_theme') || 'light',
     loading: false,
   }),
   getters: {
@@ -14,6 +15,28 @@ export const useAuthStore = defineStore('auth', {
     isPremium: (state) => ['premium', 'admin'].includes(state.user?.role?.code),
   },
   actions: {
+    initTheme() {
+      const saved = localStorage.getItem('pulseprice_theme')
+      if (saved) {
+        this.theme = saved
+      } else if (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches) {
+        this.theme = 'dark'
+      }
+      this.applyThemeClass()
+    },
+    toggleTheme() {
+      this.theme = this.theme === 'dark' ? 'light' : 'dark'
+      localStorage.setItem('pulseprice_theme', this.theme)
+      this.applyThemeClass()
+    },
+    applyThemeClass() {
+      const root = document.documentElement
+      if (this.theme === 'dark') {
+        root.classList.add('dark')
+      } else {
+        root.classList.remove('dark')
+      }
+    },
     setAuthData(data) {
       this.accessToken = data.access_token
       this.refreshToken = data.refresh_token
@@ -33,7 +56,15 @@ export const useAuthStore = defineStore('auth', {
         full_name: fullName,
         password,
       })
+      return res.data
+    },
+    async verifyEmail(email, code) {
+      const res = await api.post('/auth/verify-email', { email, code })
       this.setAuthData(res.data)
+      return res.data
+    },
+    async resendVerification(email) {
+      const res = await api.post('/auth/resend-verification', { email })
       return res.data
     },
     async fetchMe() {

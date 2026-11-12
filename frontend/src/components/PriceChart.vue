@@ -1,146 +1,136 @@
 <template>
   <div class="w-full">
-    <div class="flex flex-wrap items-center justify-between gap-2 mb-3">
-      <div class="flex items-center gap-4 font-mono text-xs">
+    <div class="flex flex-wrap items-center justify-between gap-3 mb-3 text-xs text-slate-600 dark:text-slate-400">
+      <div class="flex flex-wrap items-center gap-4">
         <span class="inline-flex items-center gap-1.5">
-          <span class="w-3 h-0.5 bg-ink inline-block"></span> Фактическая цена (RUB)
+          <span class="w-3 h-0.5 bg-indigo-600 dark:bg-indigo-400 inline-block rounded"></span> Динамика цены
         </span>
-        <span v-if="medianPrice" class="inline-flex items-center gap-1.5 text-ink-muted">
-          <span class="w-3 h-0.5 border-b border-dashed border-ink-muted inline-block"></span> Истор. медиана ({{ formatRub(medianPrice) }})
+        <span v-if="medianPrice" class="inline-flex items-center gap-1.5">
+          <span class="w-3 h-0.5 border-b border-dashed border-slate-400 inline-block"></span> Медианная цена ({{ formatRub(medianPrice) }})
         </span>
-        <span v-if="targetPrice" class="inline-flex items-center gap-1.5 text-signal-green">
-          <span class="w-3 h-0.5 border-b border-dashed border-signal-green inline-block"></span> Ваш порог ({{ formatRub(targetPrice) }})
+        <span v-if="targetPrice" class="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
+          <span class="w-3 h-0.5 border-b border-dashed border-emerald-500 inline-block"></span> Целевая цена ({{ formatRub(targetPrice) }})
         </span>
-        <span v-if="forecastPoints && forecastPoints.length" class="inline-flex items-center gap-1.5 text-signal-orange">
-          <span class="w-3 h-0.5 bg-signal-orange inline-block"></span> Прогноз 7 дн. + доверительный коридор
+        <span v-if="forecastPoints && forecastPoints.length" class="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
+          <span class="w-3 h-0.5 bg-amber-500 inline-block rounded"></span> Прогноз (7 дней)
         </span>
       </div>
     </div>
 
-    <div class="relative w-full h-72 bg-white border border-ink p-3 select-none">
+    <div class="relative w-full h-72 bg-slate-50/70 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl p-4 select-none">
       <svg
         v-if="allCount > 1"
         :viewBox="`0 0 ${width} ${height}`"
         class="w-full h-full overflow-visible"
       >
-        <!-- Горизонтальная сетка -->
         <g v-for="(tick, idx) in yTicks" :key="'grid-' + idx">
           <line
             :x1="padLeft"
             :x2="width - padRight"
             :y1="tick.y"
             :y2="tick.y"
-            stroke="#E5E0D5"
+            class="stroke-slate-200 dark:stroke-slate-800"
             stroke-width="1"
           />
           <text
-            :x="padLeft - 8"
+            :x="padLeft - 10"
             :y="tick.y + 4"
             text-anchor="end"
-            class="fill-ink-muted font-mono text-[10px]"
+            class="fill-slate-400 dark:fill-slate-500 font-mono text-[10px]"
           >
             {{ formatShortRub(tick.val) }}
           </text>
         </g>
 
-        <!-- Линия исторической медианы -->
         <line
           v-if="medianY !== null"
           :x1="padLeft"
           :x2="width - padRight"
           :y1="medianY"
           :y2="medianY"
-          stroke="#52555E"
+          stroke="#94A3B8"
           stroke-width="1.2"
           stroke-dasharray="4 4"
         />
 
-        <!-- Линия целевой цены пользователя -->
         <line
           v-if="targetY !== null"
           :x1="padLeft"
           :x2="width - padRight"
           :y1="targetY"
           :y2="targetY"
-          stroke="#008A52"
+          stroke="#10B981"
           stroke-width="1.5"
           stroke-dasharray="6 3"
         />
 
-        <!-- Доверительный коридор прогноза (UC-13) -->
         <polygon
           v-if="forecastBandPolygon"
           :points="forecastBandPolygon"
-          fill="rgba(255, 79, 0, 0.14)"
-          stroke="rgba(255, 79, 0, 0.35)"
+          fill="rgba(245, 158, 11, 0.14)"
+          stroke="rgba(245, 158, 11, 0.35)"
           stroke-width="1"
         />
 
-        <!-- Заливка под историческим графиком -->
         <polygon
           v-if="historyAreaPolygon"
           :points="historyAreaPolygon"
-          fill="rgba(18, 19, 22, 0.05)"
+          fill="rgba(79, 70, 229, 0.08)"
         />
 
-        <!-- Историческая кривая цен -->
         <polyline
           :points="historyPolyline"
           fill="none"
-          stroke="#121316"
-          stroke-width="2.2"
+          stroke="#4F46E5"
+          stroke-width="2.4"
           stroke-linejoin="round"
         />
 
-        <!-- Линия прогноза (UC-13) -->
         <polyline
           v-if="forecastPolyline"
           :points="forecastPolyline"
           fill="none"
-          stroke="#FF4F00"
+          stroke="#F59E0B"
           stroke-width="2.4"
           stroke-dasharray="5 3"
         />
 
-        <!-- Точки истории -->
         <circle
           v-for="(pt, i) in plottedHistory"
           :key="'hpt-' + i"
           :cx="pt.x"
           :cy="pt.y"
-          r="3"
-          class="fill-white stroke-ink stroke-[1.8] hover:r-5 cursor-pointer transition-all"
+          r="3.2"
+          class="fill-white dark:fill-slate-900 stroke-indigo-600 dark:stroke-indigo-400 stroke-[2] cursor-pointer"
           @mouseenter="activePoint = pt"
         />
 
-        <!-- Точки прогноза -->
         <circle
           v-for="(fpt, j) in plottedForecast"
           :key="'fpt-' + j"
           :cx="fpt.x"
           :cy="fpt.y"
           r="3.5"
-          class="fill-signal-orange stroke-white stroke-[1.5] cursor-pointer"
+          class="fill-amber-500 stroke-white dark:stroke-slate-900 stroke-[1.5] cursor-pointer"
           @mouseenter="activePoint = fpt"
         />
       </svg>
 
       <div
         v-else
-        class="h-full flex items-center justify-center font-mono text-xs text-ink-muted"
+        class="h-full flex items-center justify-center text-sm text-slate-400 dark:text-slate-500"
       >
-        Недостаточно точек для построения графика
+        Недостаточно данных для отображения графика
       </div>
 
-      <!-- Всплывающая плашка с координатами точки -->
       <div
         v-if="activePoint"
-        class="absolute top-3 right-3 bg-ink text-paper-card px-3 py-1.5 font-mono text-xs border border-ink shadow-brutal-sm"
+        class="absolute top-3 right-3 bg-slate-900/95 text-white px-3.5 py-2 rounded-xl shadow-lg text-xs"
       >
-        <div class="text-[10px] text-zinc-400 uppercase">{{ activePoint.label }}</div>
-        <div class="font-bold text-sm">{{ formatRub(activePoint.price) }}</div>
-        <div v-if="activePoint.bounds" class="text-[10px] text-signal-orange">
-          Диапазон: {{ formatRub(activePoint.bounds[0]) }} — {{ formatRub(activePoint.bounds[1]) }}
+        <div class="text-[11px] text-slate-400">{{ activePoint.label }}</div>
+        <div class="font-bold text-sm mt-0.5">{{ formatRub(activePoint.price) }}</div>
+        <div v-if="activePoint.bounds" class="text-[11px] text-amber-400 mt-0.5">
+          Коридор: {{ formatRub(activePoint.bounds[0]) }} — {{ formatRub(activePoint.bounds[1]) }}
         </div>
       </div>
     </div>
@@ -182,7 +172,7 @@ const minMax = computed(() => {
   if (!vals.length) return { min: 0, max: 1000 }
   const minVal = Math.min(...vals)
   const maxVal = Math.max(...vals)
-  const pad = Math.max((maxVal - minVal) * 0.12, 150)
+  const pad = Math.max((maxVal - minVal) * 0.14, 100)
   return { min: Math.max(0, minVal - pad), max: maxVal + pad }
 })
 
@@ -203,7 +193,7 @@ const plottedHistory = computed(() =>
     x: toX(idx),
     y: toY(Number(p.price)),
     price: Number(p.price),
-    label: `История: ${String(p.recorded_at).slice(0, 10)}`,
+    label: `Дата: ${String(p.recorded_at).slice(0, 10)}`,
   }))
 )
 

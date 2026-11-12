@@ -1,160 +1,147 @@
 <template>
-  <div class="min-h-[calc(100vh-6rem)] flex items-center justify-center px-4 py-10">
-    <div class="w-full max-w-xl terminal-card overflow-hidden">
-      <div class="bg-ink text-paper-card p-6 border-b border-ink flex items-center justify-between">
+  <div class="min-h-[80vh] flex items-center justify-center px-4 py-12">
+    <div class="w-full max-w-md saas-card p-6 sm:p-8 space-y-6">
+      <!-- Шапка платежного шлюза -->
+      <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold text-sm shadow-sm">
+            Pay
+          </div>
+          <div>
+            <div class="text-sm font-bold text-slate-900 dark:text-white">Безопасная оплата</div>
+            <div class="text-[11px] text-slate-400">Защищенное соединение SSL</div>
+          </div>
+        </div>
+        <div class="text-right">
+          <div class="text-xs text-slate-400">К оплате</div>
+          <div class="text-xl font-extrabold text-indigo-600 dark:text-indigo-400">{{ amount }} ₽</div>
+        </div>
+      </div>
+
+      <!-- Детали заказа -->
+      <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-800 space-y-1.5 text-xs">
+        <div class="flex justify-between">
+          <span class="text-slate-500 dark:text-slate-400">Назначение:</span>
+          <span class="font-semibold text-slate-800 dark:text-slate-200">Подписка PulsePrice PRO (30 дней)</span>
+        </div>
+        <div class="flex justify-between">
+          <span class="text-slate-500 dark:text-slate-400">Номер счета:</span>
+          <span class="font-mono text-slate-600 dark:text-slate-300">{{ paymentId }}</span>
+        </div>
+      </div>
+
+      <!-- Сообщение о результате -->
+      <div v-if="resultMsg" class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-sm text-center space-y-3">
+        <div class="font-semibold">{{ resultMsg }}</div>
+        <router-link to="/app/billing" class="btn-primary inline-flex text-xs py-2 px-4">
+          Вернуться в личный кабинет
+        </router-link>
+      </div>
+
+      <div v-if="errorMsg" class="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-sm text-center">
+        {{ errorMsg }}
+      </div>
+
+      <!-- Форма банковской карты -->
+      <form v-if="!resultMsg" @submit.prevent="submitPayment('succeeded')" class="space-y-4">
         <div>
-          <span class="badge-mono bg-signal-orange text-white border-white mr-2">UC-10 // PAYMENT GATEWAY</span>
-          <h1 class="font-sans font-bold text-lg mt-1">Тестовый платежный шлюз PulsePay</h1>
-        </div>
-        <div class="text-right font-mono">
-          <div class="text-xs text-zinc-400">Сумма к оплате</div>
-          <div class="text-2xl font-bold text-signal-orange">{{ session?.amount || 490 }} ₽</div>
-        </div>
-      </div>
-
-      <div v-if="loading" class="p-8 text-center font-mono text-xs">
-        Загрузка платежной сессии...
-      </div>
-
-      <div v-else-if="session" class="p-6 space-y-5 font-mono text-xs">
-        <div class="p-3 bg-paper-muted border border-ink space-y-1">
-          <div>ID транзакции: <strong>{{ session.external_payment_id }}</strong></div>
-          <div>Тариф: <strong>PRO (Premium) на {{ session.duration_days }} дней</strong></div>
-          <div>Статус сессии: <strong class="uppercase">{{ session.status }}</strong></div>
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Номер карты</label>
+          <input
+            v-model="cardNumber"
+            type="text"
+            maxlength="19"
+            required
+            placeholder="2200 7004 1234 5678"
+            class="input-field font-mono tracking-wider"
+          />
         </div>
 
-        <!-- Тестовая банковская карта -->
-        <div class="p-4 bg-white border border-ink space-y-3">
-          <div class="uppercase font-bold text-ink">Данные тестовой карты:</div>
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div class="sm:col-span-2">
-              <label class="block text-[10px] text-ink-muted mb-1">Номер карты</label>
-              <input v-model="cardNumber" type="text" class="input-terminal !py-1.5" />
-            </div>
-            <div>
-              <label class="block text-[10px] text-ink-muted mb-1">CVV / Срок</label>
-              <input value="12/29 • 777" disabled class="input-terminal !py-1.5 bg-paper-muted" />
-            </div>
+        <div class="grid grid-cols-2 gap-3">
+          <div>
+            <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Срок действия</label>
+            <input
+              v-model="cardExpiry"
+              type="text"
+              maxlength="5"
+              required
+              placeholder="12/28"
+              class="input-field font-mono text-center"
+            />
+          </div>
+          <div>
+            <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">CVV / CVC</label>
+            <input
+              v-model="cardCvv"
+              type="password"
+              maxlength="3"
+              required
+              placeholder="•••"
+              class="input-field font-mono text-center"
+            />
           </div>
         </div>
 
-        <div
-          v-if="resultMsg"
-          :class="resultError ? 'bg-signal-redBg border-signal-red text-signal-red' : 'bg-signal-greenBg border-signal-green text-signal-green'"
-          class="p-3 border"
-        >
-          {{ resultMsg }}
-        </div>
-
-        <!-- Три сценария UC-10: Основной поток + 2 исключения -->
-        <div class="space-y-2.5 pt-2">
-          <div class="text-[11px] uppercase text-ink-muted font-bold">
-            Выберите сценарий отправки Webhook на сервер (для защиты UC-10):
-          </div>
-
+        <div class="pt-2 space-y-2.5">
           <button
-            @click="sendWebhook('succeeded', true)"
+            type="submit"
             :disabled="processing"
-            class="btn-primary w-full !py-2.5"
+            class="btn-primary w-full py-3 text-sm"
           >
-            ✓ 1. Оплатить успешно (Валидный HMAC Webhook → триггер trg_upgrade_role_on_payment)
+            {{ processing ? 'Обработка платежа...' : `Оплатить ${amount} ₽` }}
           </button>
 
           <button
-            @click="sendWebhook('failed', true)"
+            type="button"
+            @click="submitPayment('canceled')"
             :disabled="processing"
-            class="btn-secondary w-full !py-2"
+            class="btn-secondary w-full py-2.5 text-xs text-slate-500"
           >
-            ✕ 2. Симулировать «Недостаточно средств / Отмена» (Исключение 1: роль остается Free)
-          </button>
-
-          <button
-            @click="sendWebhook('succeeded', false)"
-            :disabled="processing"
-            class="btn-secondary w-full !py-2 !text-signal-red !border-signal-red"
-          >
-            ⚠ 3. Симулировать атаку: поддельный Webhook с неверной подписью (Исключение 2: HTTP 403)
+            Отменить и вернуться назад
           </button>
         </div>
-
-        <div class="pt-3 border-t border-ink flex justify-between">
-          <router-link to="/app/settings" class="underline text-ink-muted hover:text-ink">
-            ← Вернуться в настройки
-          </router-link>
-          <router-link to="/app/dashboard" class="underline font-bold text-signal-orange">
-            Перейти в радар цен →
-          </router-link>
-        </div>
-      </div>
+      </form>
     </div>
   </div>
 </template>
 
 <script setup>
-import { onMounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
-import api from '../api/client'
+import { ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import api from '../api/client'
 
 const route = useRoute()
+const router = useRouter()
 const auth = useAuthStore()
 
-const loading = ref(true)
-const session = ref(null)
-const cardNumber = ref('4276 3800 1928 9012')
+const paymentId = route.params.paymentId
+const amount = route.query.amount || '490.00'
+
+const cardNumber = ref('2200 7004 8891 4412')
+const cardExpiry = ref('09/28')
+const cardCvv = ref('777')
 const processing = ref(false)
 const resultMsg = ref('')
-const resultError = ref(false)
+const errorMsg = ref('')
 
-const loadSession = async () => {
-  loading.value = true
-  try {
-    const res = await api.get(`/payments/session/${route.params.paymentId}`)
-    session.value = res.data
-  } finally {
-    loading.value = false
-  }
-}
-
-const sendWebhook = async (eventStatus, useValidSignature) => {
-  if (!session.value) return
+async function submitPayment(status) {
   processing.value = true
-  resultMsg.value = ''
-  resultError.value = false
-
-  const signature = useValidSignature
-    ? eventStatus === 'succeeded'
-      ? session.value.valid_signature_succeeded
-      : session.value.valid_signature_failed
-    : 'forged_invalid_hmac_signature_00000000000'
-
+  errorMsg.value = ''
   try {
-    const res = await api.post(
-      '/payments/webhook',
-      {
-        external_payment_id: session.value.external_payment_id,
-        event_status: eventStatus,
-        card_pan_masked: cardNumber.value,
-      },
-      {
-        headers: {
-          'X-Webhook-Signature': signature,
-        },
-      }
-    )
-    resultError.value = eventStatus !== 'succeeded'
-    resultMsg.value = res.data.message
-    await loadSession()
+    await api.post(`/payments/emulator/${paymentId}/trigger`, {
+      status,
+      tamper_signature: false,
+    })
     await auth.fetchMe()
-  } catch (err) {
-    resultError.value = true
-    resultMsg.value = `[HTTP ${err.response?.status}] ${err.response?.data?.detail || 'Ошибка обработки Webhook'}`
+    if (status === 'succeeded') {
+      resultMsg.value = 'Оплата прошла успешно! Тариф PRO активирован.'
+    } else {
+      router.push('/app/billing')
+    }
+  } catch (e) {
+    errorMsg.value = e.response?.data?.detail || 'Ошибка проведения платежа'
   } finally {
     processing.value = false
   }
 }
-
-onMounted(() => {
-  loadSession()
-})
 </script>

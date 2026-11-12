@@ -2,32 +2,20 @@
 @tailwind components;
 @tailwind utilities;
 
-@layer base {
-  body {
-    background-color: #F5F3EE;
-    color: #121316;
-    background-image: radial-gradient(#D4CFC3 0.75px, transparent 0.75px);
-    background-size: 20px 20px;
-  }
-}
-
 @layer components {
-  .terminal-card {
-    @apply bg-paper-card border border-ink shadow-brutal-sm;
+  .saas-card {
+    @apply bg-white dark:bg-slate-900 border border-slate-200/80 dark:border-slate-800 rounded-2xl shadow-sm transition-colors duration-200;
   }
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-signal-orange text-white font-mono text-xs font-semibold uppercase tracking-wider border border-ink shadow-brutal-sm hover:bg-signal-orangeHover active:translate-x-[1px] active:translate-y-[1px] transition-all disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-indigo-600 hover:bg-indigo-700 text-white font-medium text-sm rounded-xl shadow-sm transition-all disabled:opacity-50 disabled:cursor-not-allowed;
   }
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-paper-card text-ink font-mono text-xs font-semibold uppercase tracking-wider border border-ink shadow-brutal-sm hover:bg-paper-muted active:translate-x-[1px] active:translate-y-[1px] transition-all disabled:opacity-50;
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2.5 bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 font-medium text-sm border border-slate-200 dark:border-slate-700 rounded-xl shadow-sm transition-all disabled:opacity-50;
   }
-  .btn-dark {
-    @apply inline-flex items-center justify-center gap-2 px-4 py-2 bg-ink text-paper-card font-mono text-xs font-semibold uppercase tracking-wider border border-ink shadow-brutal-sm hover:bg-zinc-800 transition-all disabled:opacity-50;
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 bg-rose-50 dark:bg-rose-950/50 hover:bg-rose-100 dark:hover:bg-rose-900/60 text-rose-600 dark:text-rose-400 font-medium text-sm border border-rose-200 dark:border-rose-800/60 rounded-xl transition-all;
   }
-  .input-terminal {
-    @apply w-full px-3 py-2 bg-white border border-ink font-mono text-sm text-ink placeholder:text-ink-faint focus:outline-none focus:ring-2 focus:ring-signal-orange;
-  }
-  .badge-mono {
-    @apply inline-flex items-center gap-1 px-2 py-0.5 font-mono text-[11px] font-semibold uppercase border border-ink;
+  .input-field {
+    @apply w-full px-3.5 py-2.5 bg-white dark:bg-slate-800/90 border border-slate-200 dark:border-slate-700 rounded-xl text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500/40 focus:border-indigo-500 transition-all;
   }
 }
