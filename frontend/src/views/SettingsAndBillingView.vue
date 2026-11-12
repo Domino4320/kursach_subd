@@ -43,7 +43,7 @@
         <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-100 dark:border-slate-800">
           <div class="text-xs text-slate-500 dark:text-slate-400">Текущий тариф</div>
           <div class="mt-1 font-semibold text-indigo-600 dark:text-indigo-400">
-            {{ ['pro_user', 'admin'].includes(auth.user?.role_name) ? 'PRO План' : 'Базовый (Free)' }}
+            {{ auth.user?.role?.name || 'Базовый (Free)' }}
           </div>
           <router-link to="/app/billing" class="mt-1 inline-block text-xs text-slate-500 hover:text-indigo-600 dark:hover:text-indigo-400 underline">
             Управление подпиской →
@@ -83,12 +83,12 @@
 
         <span
           class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold shrink-0"
-          :class="auth.user?.telegram_chat_id
+          :class="auth.user?.telegram_linked
             ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60'
             : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'"
         >
-          <span class="w-2 h-2 rounded-full" :class="auth.user?.telegram_chat_id ? 'bg-emerald-500' : 'bg-slate-400'"></span>
-          {{ auth.user?.telegram_chat_id ? `Подключен (@${auth.user.telegram_username || auth.user.telegram_chat_id})` : 'Не подключен' }}
+          <span class="w-2 h-2 rounded-full" :class="auth.user?.telegram_linked ? 'bg-emerald-500' : 'bg-slate-400'"></span>
+          {{ auth.user?.telegram_linked ? `Подключен (ID: ${auth.user.telegram_chat_id})` : 'Не подключен' }}
         </span>
       </div>
 
@@ -110,7 +110,7 @@
           <div v-if="tgTokenData" class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800/60 space-y-2">
             <div class="text-xs text-slate-500 dark:text-slate-400">Отправьте боту следующую команду:</div>
             <div class="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 select-all break-all">
-              {{ tgTokenData.bot_command_hint }}
+              {{ tgTokenData.command_to_send }}
             </div>
           </div>
         </div>
@@ -127,7 +127,7 @@
             <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <input
                 v-model="directChatId"
-                type="number"
+                type="text"
                 required
                 placeholder="Chat ID (напр. 123456789)"
                 class="input-field text-xs py-2"
@@ -160,6 +160,7 @@
         <input
           v-model="webhookUrl"
           type="url"
+          required
           placeholder="https://your-domain.com/api/price-webhook"
           class="input-field flex-1"
         />
@@ -191,7 +192,7 @@ async function generateToken() {
   loadingToken.value = true
   err.value = ''
   try {
-    const { data } = await api.post('/auth/telegram/token')
+    const { data } = await api.post('/auth/telegram/bind-token')
     tgTokenData.value = data
   } catch (e) {
     err.value = e.response?.data?.detail || 'Не удалось создать код привязки'
@@ -205,12 +206,12 @@ async function confirmTelegramDirect() {
   msg.value = ''
   try {
     if (!tgTokenData.value) {
-      const { data } = await api.post('/auth/telegram/token')
+      const { data } = await api.post('/auth/telegram/bind-token')
       tgTokenData.value = data
     }
     await api.post('/auth/telegram/confirm', {
-      token: tgTokenData.value.telegram_link_token,
-      telegram_chat_id: Number(directChatId.value),
+      bind_uuid: tgTokenData.value.bind_uuid,
+      telegram_chat_id: String(directChatId.value).trim(),
       telegram_username: directUsername.value.replace('@', '') || 'telegram_user',
     })
     await auth.fetchMe()
@@ -225,8 +226,9 @@ async function saveWebhook() {
   err.value = ''
   msg.value = ''
   try {
-    await api.put('/auth/webhook', {
-      custom_webhook_url: webhookUrl.value || null,
+    await api.post('/auth/webhook/configure', {
+      webhook_url: webhookUrl.value,
+      is_enabled: true,
     })
     await auth.fetchMe()
     msg.value = 'Настройки Webhook успешно сохранены!'
@@ -239,10 +241,9 @@ async function saveWebhook() {
 
 onMounted(async () => {
   await auth.fetchMe()
-  webhookUrl.value = auth.user?.custom_webhook_url || ''
+  webhookUrl.value = auth.user?.webhook_url || ''
   if (auth.user?.telegram_chat_id) {
     directChatId.value = auth.user.telegram_chat_id
-    directUsername.value = auth.user.telegram_username || ''
   }
 })
 </script>

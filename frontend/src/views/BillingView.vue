@@ -14,12 +14,12 @@
         <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Текущий статус:</span>
         <span
           class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold"
-          :class="isPro
-            ? 'bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800/60'
+          :class="auth.isPremium
+            ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
             : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'"
         >
-          <span class="w-2 h-2 rounded-full" :class="isPro ? 'bg-amber-500' : 'bg-slate-400'"></span>
-          {{ isPro ? 'PRO План активен' : 'Базовый план (Free)' }}
+          <span class="w-2 h-2 rounded-full" :class="auth.isPremium ? 'bg-indigo-500' : 'bg-slate-400'"></span>
+          {{ auth.isPremium ? 'PRO План активен' : 'Базовый план (Free)' }}
         </span>
       </div>
     </div>
@@ -70,17 +70,17 @@
               </svg>
               <span>Уведомления о снижении цены в Telegram</span>
             </li>
-            <li class="flex items-center gap-2.5">
-              <svg class="w-5 h-5 text-emerald-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+            <li class="flex items-center gap-2.5 text-slate-400 dark:text-slate-500">
+              <svg class="w-5 h-5 text-slate-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+                <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
               </svg>
-              <span>Анализ отзывов и выявление плюсов и минусов</span>
+              <span>Прогноз цен, подбор аналогов и сводка отзывов</span>
             </li>
             <li class="flex items-center gap-2.5 text-slate-400 dark:text-slate-500">
               <svg class="w-5 h-5 text-slate-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
               </svg>
-              <span>Экспорт аналитики в CSV / JSON без ограничений</span>
+              <span>Экспорт аналитики в CSV / JSON / PDF</span>
             </li>
           </ul>
         </div>
@@ -90,7 +90,7 @@
             disabled
             class="w-full py-2.5 px-4 rounded-xl text-sm font-semibold bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-default"
           >
-            {{ isPro ? 'Включено в ваш тариф' : 'Ваш текущий тариф' }}
+            {{ auth.isPremium ? 'Включено в ваш тариф' : 'Ваш текущий тариф' }}
           </button>
         </div>
       </div>
@@ -124,7 +124,7 @@
               <svg class="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
               </svg>
-              <span>Приоритетное обновление цен и остатков на складах</span>
+              <span>Анализ отзывов покупателей с выделением плюсов и минусов</span>
             </li>
             <li class="flex items-center gap-2.5">
               <svg class="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
@@ -136,28 +136,24 @@
               <svg class="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
               </svg>
-              <span>Интеграция по Webhook с внешними системами</span>
+              <span>Поиск более выгодных аналогов в категории</span>
             </li>
             <li class="flex items-center gap-2.5">
               <svg class="w-5 h-5 text-indigo-600 dark:text-indigo-400 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
               </svg>
-              <span>Полная выгрузка истории цен в <strong>CSV и JSON</strong></span>
+              <span>Полная выгрузка истории цен в <strong>CSV, JSON и PDF</strong></span>
             </li>
           </ul>
         </div>
 
         <div class="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 space-y-3">
-          <div v-if="auth.user?.subscription_expires_at" class="text-xs text-slate-500 dark:text-slate-400 flex items-center justify-between">
-            <span>Подписка оплачена до:</span>
-            <span class="font-semibold text-slate-800 dark:text-slate-200">{{ formatDate(auth.user.subscription_expires_at) }}</span>
-          </div>
           <button
             @click="startCheckout"
             :disabled="loadingCheckout"
             class="btn-primary w-full py-3"
           >
-            {{ loadingCheckout ? 'Переход к оплате...' : (isPro ? 'Продлить PRO еще на 30 дней (490 ₽)' : 'Подключить PRO за 490 ₽') }}
+            {{ loadingCheckout ? 'Переход к оплате...' : (auth.isPremium ? 'Продлить PRO еще на 30 дней (490 ₽)' : 'Подключить PRO за 490 ₽') }}
           </button>
         </div>
       </div>
@@ -221,28 +217,19 @@
                 {{ tx.external_payment_id }}
               </td>
               <td class="py-3.5 px-6 font-medium text-slate-900 dark:text-white">
-                PRO Подписка ({{ tx.subscription_days }} дн.)
+                PRO Подписка ({{ tx.duration_days }} дн.)
               </td>
               <td class="py-3.5 px-6 font-semibold text-slate-900 dark:text-white">
                 {{ Number(tx.amount).toLocaleString('ru-RU') }} {{ tx.currency }}
               </td>
               <td class="py-3.5 px-6">
-                <span
-                  v-if="tx.status === 'succeeded'"
-                  class="badge-success"
-                >
+                <span v-if="tx.status === 'succeeded'" class="badge-success">
                   Оплачено
                 </span>
-                <span
-                  v-else-if="tx.status === 'pending'"
-                  class="badge-warning"
-                >
+                <span v-else-if="tx.status === 'pending'" class="badge-warning">
                   Ожидает оплаты
                 </span>
-                <span
-                  v-else
-                  class="badge-danger"
-                >
+                <span v-else class="badge-danger">
                   Отменен
                 </span>
               </td>
@@ -274,13 +261,12 @@ const auth = useAuthStore()
 const router = useRouter()
 
 const payments = ref([])
-const trackedCount = ref(0)
 const loadingCheckout = ref(false)
 const msg = ref('')
 const err = ref('')
 
-const isPro = computed(() => ['pro_user', 'admin'].includes(auth.user?.role_name))
-const maxLimit = computed(() => auth.user?.max_tracked_products || 5)
+const trackedCount = computed(() => auth.user?.tracked_count || 0)
+const maxLimit = computed(() => auth.user?.role?.max_tracked_products || 5)
 
 function formatDate(val) {
   if (!val) return '—'
@@ -295,12 +281,8 @@ function formatDate(val) {
 
 async function loadHistory() {
   try {
-    const [payRes, prodRes] = await Promise.all([
-      api.get('/payments/history'),
-      api.get('/products/tracked'),
-    ])
+    const payRes = await api.get('/payments/my-history')
     payments.value = payRes.data || []
-    trackedCount.value = (prodRes.data || []).length
   } catch (e) {
     console.error(e)
   }
@@ -311,8 +293,8 @@ async function startCheckout() {
   err.value = ''
   try {
     const { data } = await api.post('/payments/checkout', {
-      plan: 'pro_monthly',
-      subscription_days: 30,
+      plan_code: 'premium',
+      duration_days: 30,
     })
     router.push(`/app/checkout/${data.external_payment_id}?amount=${data.amount}`)
   } catch (e) {

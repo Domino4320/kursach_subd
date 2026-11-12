@@ -577,7 +577,6 @@ BEGIN
       INTO v_first_price
       FROM price_history ph
      WHERE ph.product_id = p_product_id
-       AND ph.recorded_at >= NOW() - (p_days || ' days')::INTERVAL
      ORDER BY ph.recorded_at ASC
      LIMIT 1;
 
@@ -606,7 +605,6 @@ BEGIN
     FROM products p
     LEFT JOIN price_history ph
       ON ph.product_id = p.id
-     AND ph.recorded_at >= NOW() - (p_days || ' days')::INTERVAL
     WHERE p.id = p_product_id
     GROUP BY p.id;
 END;
@@ -759,9 +757,13 @@ BEGIN
           SELECT
               ph.price,
               EXTRACT(EPOCH FROM (ph.recorded_at - MIN(ph.recorded_at) OVER ())) / 86400.0 AS x_day
-          FROM price_history ph
-          WHERE ph.product_id = p_product_id
-            AND ph.recorded_at >= NOW() - (p_history_days || ' days')::INTERVAL
+          FROM (
+              SELECT price, recorded_at
+              FROM price_history
+              WHERE product_id = p_product_id
+              ORDER BY recorded_at DESC
+              LIMIT GREATEST(p_history_days, 30)
+          ) ph
       ) t;
 
     IF v_points_count < 5 THEN

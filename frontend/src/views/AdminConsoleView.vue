@@ -15,7 +15,7 @@
           Обновить данные
         </button>
         <button @click="runMaintenance" :disabled="runningMaint" class="btn-primary text-xs py-2 px-4">
-          {{ runningMaint ? 'Выполнение...' : 'Оптимизация БД' }}
+          {{ runningMaint ? 'Выполнение...' : 'Оптимизация каталога' }}
         </button>
       </div>
     </div>
@@ -31,44 +31,44 @@
     </div>
 
     <!-- Сводные метрики -->
-    <div v-if="revenue" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+    <div v-if="finance" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="saas-card p-5">
         <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Общая выручка</div>
         <div class="mt-2 text-2xl font-bold text-slate-900 dark:text-white">
-          {{ Number(revenue.summary.total_revenue_rub || 0).toLocaleString('ru-RU') }} ₽
+          {{ Number(finance.summary.total_revenue_rub || 0).toLocaleString('ru-RU') }} ₽
         </div>
         <div class="mt-1 text-xs text-emerald-600 dark:text-emerald-400">
-          За 30 дней: +{{ Number(revenue.summary.revenue_30d_rub || 0).toLocaleString('ru-RU') }} ₽
+          За 30 дней: +{{ Number(finance.summary.revenue_30d_rub || 0).toLocaleString('ru-RU') }} ₽
         </div>
       </div>
 
       <div class="saas-card p-5">
         <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Платящие подписчики (PRO)</div>
         <div class="mt-2 text-2xl font-bold text-indigo-600 dark:text-indigo-400">
-          {{ revenue.summary.pro_users_count }}
+          {{ finance.summary.active_premium_users }}
         </div>
         <div class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Конверсия в оплату: {{ revenue.summary.conversion_to_paid_pct }}%
+          Конверсия в оплату: {{ finance.summary.premium_conversion_pct }}%
         </div>
       </div>
 
       <div class="saas-card p-5">
         <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Всего пользователей</div>
         <div class="mt-2 text-2xl font-bold text-slate-900 dark:text-white">
-          {{ users.length }}
+          {{ finance.summary.total_users_count }}
         </div>
         <div class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Бесплатных аккаунтов: {{ revenue.summary.free_users_count }}
+          Бесплатных аккаунтов: {{ finance.summary.free_users_count }}
         </div>
       </div>
 
       <div class="saas-card p-5">
         <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Успешных транзакций</div>
         <div class="mt-2 text-2xl font-bold text-emerald-600 dark:text-emerald-400">
-          {{ revenue.summary.successful_payments }}
+          {{ finance.summary.succeeded_payments_count }}
         </div>
         <div class="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Средний чек: {{ Number(revenue.summary.avg_check_rub || 0).toLocaleString('ru-RU') }} ₽
+          Отклоненных: {{ finance.summary.failed_payments_count }}
         </div>
       </div>
     </div>
@@ -106,8 +106,8 @@
             <tr class="border-b border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-900/50">
               <th class="py-3 px-6">ID</th>
               <th class="py-3 px-6">Пользователь</th>
-              <th class="py-3 px-6">Тариф / Роль</th>
-              <th class="py-3 px-6">Лимит товаров</th>
+              <th class="py-3 px-6">Тариф</th>
+              <th class="py-3 px-6">Товаров</th>
               <th class="py-3 px-6">Статус</th>
               <th class="py-3 px-6 text-right">Действия</th>
             </tr>
@@ -120,33 +120,35 @@
                 <div class="text-xs text-slate-500 dark:text-slate-400">{{ u.full_name || '—' }}</div>
               </td>
               <td class="py-3.5 px-6">
+                <span v-if="u.role_code === 'admin'" class="badge-primary">Администратор</span>
                 <select
-                  :value="u.role"
+                  v-else
+                  :value="u.role_code"
                   @change="changeUserRole(u, $event.target.value)"
                   class="input-field text-xs py-1 px-2.5 w-36"
                 >
-                  <option value="free_user">Базовый (Free)</option>
-                  <option value="pro_user">PRO Подписка</option>
-                  <option value="admin">Администратор</option>
+                  <option value="free">Базовый (Free)</option>
+                  <option value="premium">PRO Подписка</option>
                 </select>
               </td>
               <td class="py-3.5 px-6 text-slate-600 dark:text-slate-300">
-                {{ u.max_tracked_products }} шт.
+                {{ u.active_tracked_count }} / {{ u.max_tracked_products }}
               </td>
               <td class="py-3.5 px-6">
-                <span :class="u.is_active ? 'badge-success' : 'badge-danger'">
-                  {{ u.is_active ? 'Активен' : 'Заблокирован' }}
+                <span :class="!u.is_blocked ? 'badge-success' : 'badge-danger'">
+                  {{ !u.is_blocked ? 'Активен' : 'Заблокирован' }}
                 </span>
               </td>
               <td class="py-3.5 px-6 text-right">
                 <button
-                  @click="toggleUserActive(u)"
+                  v-if="u.role_code !== 'admin'"
+                  @click="toggleUserBlock(u)"
                   class="text-xs font-medium px-3 py-1.5 rounded-lg border transition-colors"
-                  :class="u.is_active
+                  :class="!u.is_blocked
                     ? 'border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-950/50'
                     : 'border-emerald-200 dark:border-emerald-800 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 dark:hover:bg-emerald-950/50'"
                 >
-                  {{ u.is_active ? 'Заблокировать' : 'Разблокировать' }}
+                  {{ !u.is_blocked ? 'Заблокировать' : 'Разблокировать' }}
                 </button>
               </td>
             </tr>
@@ -158,7 +160,7 @@
     <!-- Вкладка 2: Мониторинг парсеров и маркетплейсов -->
     <div v-if="activeTab === 'scrapers'" class="space-y-6">
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
-        <div v-for="m in scrapers.marketplaces" :key="m.marketplace_id" class="saas-card p-6 space-y-4">
+        <div v-for="m in health.marketplaces_health" :key="m.marketplace_id" class="saas-card p-6 space-y-4">
           <div class="flex items-center justify-between">
             <div>
               <span class="badge-primary uppercase">{{ m.marketplace_code }}</span>
@@ -166,22 +168,22 @@
             </div>
             <div class="text-right">
               <div class="text-xs text-slate-400">Среднее время ответа</div>
-              <div class="text-lg font-bold text-slate-800 dark:text-slate-200">{{ m.avg_duration_ms }} мс</div>
+              <div class="text-lg font-bold text-slate-800 dark:text-slate-200">{{ m.avg_response_time_ms }} мс</div>
             </div>
           </div>
 
           <div class="grid grid-cols-3 gap-3 text-center">
             <div class="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50">
-              <div class="text-xs text-slate-400">Товаров в базе</div>
-              <div class="mt-1 font-bold text-slate-900 dark:text-white">{{ m.total_products }}</div>
+              <div class="text-xs text-slate-400">Запросов (24ч)</div>
+              <div class="mt-1 font-bold text-slate-900 dark:text-white">{{ m.total_requests_24h }}</div>
             </div>
             <div class="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30">
               <div class="text-xs text-emerald-600 dark:text-emerald-400">Успешно (24ч)</div>
-              <div class="mt-1 font-bold text-emerald-700 dark:text-emerald-300">{{ m.success_24h }}</div>
+              <div class="mt-1 font-bold text-emerald-700 dark:text-emerald-300">{{ m.successful_requests_24h }}</div>
             </div>
             <div class="p-3 rounded-xl bg-rose-50/60 dark:bg-rose-950/30">
               <div class="text-xs text-rose-600 dark:text-rose-400">Ошибки (24ч)</div>
-              <div class="mt-1 font-bold text-rose-700 dark:text-rose-300">{{ m.failed_24h }}</div>
+              <div class="mt-1 font-bold text-rose-700 dark:text-rose-300">{{ m.failed_requests_24h }}</div>
             </div>
           </div>
         </div>
@@ -192,7 +194,7 @@
         <div class="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800">
           <h3 class="text-base font-semibold text-slate-900 dark:text-white">Журнал фоновых обновлений цен</h3>
         </div>
-        <div v-if="scrapers.recent_jobs?.length === 0" class="p-8 text-center text-sm text-slate-500">
+        <div v-if="!health.recent_scraping_jobs?.length" class="p-8 text-center text-sm text-slate-500">
           Задачи парсинга еще не запускались.
         </div>
         <div v-else class="overflow-x-auto">
@@ -200,21 +202,25 @@
             <thead>
               <tr class="border-b border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-900/50">
                 <th class="py-3 px-6">Время</th>
-                <th class="py-3 px-6">Задача</th>
-                <th class="py-3 px-6">Товар ID</th>
-                <th class="py-3 px-6">Длительность</th>
+                <th class="py-3 px-6">Товар</th>
+                <th class="py-3 px-6">Маркетплейс</th>
+                <th class="py-3 px-6">Время ответа</th>
                 <th class="py-3 px-6">Статус</th>
               </tr>
             </thead>
             <tbody class="divide-y divide-slate-200/60 dark:divide-slate-800/80 text-sm">
-              <tr v-for="job in scrapers.recent_jobs" :key="job.id">
-                <td class="py-3 px-6 text-xs text-slate-500">{{ formatDate(job.started_at) }}</td>
-                <td class="py-3 px-6 font-medium text-slate-900 dark:text-white">{{ job.task_name }}</td>
-                <td class="py-3 px-6 font-mono text-xs text-slate-500">{{ job.product_id ? `#${job.product_id}` : 'Пакетная' }}</td>
-                <td class="py-3 px-6 text-xs text-slate-600 dark:text-slate-300">{{ job.duration_ms || 0 }} мс</td>
+              <tr v-for="job in health.recent_scraping_jobs" :key="job.id">
+                <td class="py-3 px-6 text-xs text-slate-500">{{ formatDate(job.created_at) }}</td>
+                <td class="py-3 px-6 font-medium text-slate-900 dark:text-white max-w-xs truncate">
+                  {{ job.product_title || `Товар #${job.product_id}` }}
+                </td>
+                <td class="py-3 px-6 uppercase text-xs font-semibold text-indigo-600 dark:text-indigo-400">
+                  {{ job.marketplace_code }}
+                </td>
+                <td class="py-3 px-6 text-xs text-slate-600 dark:text-slate-300">{{ job.response_time_ms || 0 }} мс</td>
                 <td class="py-3 px-6">
-                  <span :class="job.status === 'success' ? 'badge-success' : 'badge-danger'">
-                    {{ job.status === 'success' ? 'Успешно' : job.status }}
+                  <span :class="job.http_status === 200 ? 'badge-success' : 'badge-danger'">
+                    {{ job.http_status === 200 ? 'Обновлено (200)' : `Код ${job.http_status}` }}
                   </span>
                 </td>
               </tr>
@@ -233,7 +239,10 @@
         </p>
       </div>
 
-      <div class="overflow-x-auto">
+      <div v-if="catalogProducts.length === 0" class="p-8 text-center text-sm text-slate-500">
+        Каталог товаров пуст.
+      </div>
+      <div v-else class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="border-b border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-900/50">
@@ -249,11 +258,11 @@
             <tr v-for="p in catalogProducts" :key="p.id">
               <td class="py-3 px-4 font-mono text-xs text-slate-400">#{{ p.id }}</td>
               <td class="py-3 px-4 font-medium text-slate-900 dark:text-white max-w-xs truncate">{{ p.title }}</td>
-              <td class="py-3 px-4 font-mono text-xs text-slate-500">{{ p.external_article }}</td>
+              <td class="py-3 px-4 font-mono text-xs text-slate-500">{{ p.article }}</td>
               <td class="py-3 px-4 font-bold text-slate-900 dark:text-white">
                 {{ p.current_price ? `${Number(p.current_price).toLocaleString('ru-RU')} ₽` : '—' }}
               </td>
-              <td class="py-3 px-4 text-xs text-slate-500">{{ formatDate(p.last_scraped_at) }}</td>
+              <td class="py-3 px-4 text-xs text-slate-500">{{ formatDate(p.last_parsed_at) }}</td>
               <td class="py-3 px-4 text-right">
                 <button
                   @click="rescrapeProduct(p.id)"
@@ -272,26 +281,26 @@
     <!-- Вкладка 4: Журнал событий (Аудит) -->
     <div v-if="activeTab === 'audit'" class="saas-card overflow-hidden">
       <div class="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800">
-        <h3 class="text-base font-semibold text-slate-900 dark:text-white">Журнал изменений в системе</h3>
+        <h3 class="text-base font-semibold text-slate-900 dark:text-white">Журнал событий системы</h3>
       </div>
       <div class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="border-b border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-900/50">
               <th class="py-3 px-6">Время</th>
-              <th class="py-3 px-6">Раздел</th>
-              <th class="py-3 px-6">Операция</th>
-              <th class="py-3 px-6">Запись ID</th>
+              <th class="py-3 px-6">Пользователь</th>
+              <th class="py-3 px-6">Событие</th>
+              <th class="py-3 px-6">Описание</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-200/60 dark:divide-slate-800/80 text-sm">
             <tr v-for="log in auditLogs" :key="log.id">
               <td class="py-3 px-6 text-xs text-slate-500 whitespace-nowrap">{{ formatDate(log.created_at) }}</td>
-              <td class="py-3 px-6 font-mono text-xs text-slate-700 dark:text-slate-300">{{ log.table_name }}</td>
+              <td class="py-3 px-6 text-xs text-slate-700 dark:text-slate-300">{{ log.actor_email || 'Система' }}</td>
               <td class="py-3 px-6">
-                <span class="badge-neutral">{{ log.operation }}</span>
+                <span class="badge-neutral">{{ log.event_type }}</span>
               </td>
-              <td class="py-3 px-6 font-mono text-xs text-slate-500">{{ log.record_id }}</td>
+              <td class="py-3 px-6 text-xs text-slate-600 dark:text-slate-300">{{ log.description }}</td>
             </tr>
           </tbody>
         </table>
@@ -314,8 +323,8 @@ const activeTab = ref('users')
 
 const users = ref([])
 const userSearch = ref('')
-const scrapers = ref({ marketplaces: [], recent_jobs: [] })
-const revenue = ref(null)
+const health = ref({ marketplaces_health: [], recent_scraping_jobs: [] })
+const finance = ref(null)
 const auditLogs = ref([])
 const catalogProducts = ref([])
 
@@ -347,16 +356,16 @@ function formatDate(val) {
 
 async function loadAll() {
   try {
-    const [uRes, sRes, rRes, aRes, cRes] = await Promise.all([
+    const [uRes, hRes, fRes, aRes, cRes] = await Promise.all([
       api.get('/admin/users'),
-      api.get('/admin/scrapers/health'),
-      api.get('/admin/revenue'),
+      api.get('/admin/health-dashboard'),
+      api.get('/admin/finance'),
       api.get('/admin/audit-logs?limit=50'),
       api.get('/products/catalog'),
     ])
-    users.value = uRes.data || []
-    scrapers.value = sRes.data || { marketplaces: [], recent_jobs: [] }
-    revenue.value = rRes.data
+    users.value = uRes.data?.items || []
+    health.value = hRes.data || { marketplaces_health: [], recent_scraping_jobs: [] }
+    finance.value = fRes.data
     auditLogs.value = aRes.data || []
     catalogProducts.value = cRes.data || []
   } catch (e) {
@@ -364,9 +373,13 @@ async function loadAll() {
   }
 }
 
-async function toggleUserActive(u) {
+async function toggleUserBlock(u) {
   try {
-    await api.patch(`/admin/users/${u.id}`, { is_active: !u.is_active })
+    const action = u.is_blocked ? 'unblock' : 'block'
+    await api.post(`/admin/users/${u.id}/status`, {
+      action,
+      reason: 'Решение администратора',
+    })
     await loadAll()
     msg.value = `Статус пользователя ${u.email} обновлен`
   } catch (e) {
@@ -374,13 +387,17 @@ async function toggleUserActive(u) {
   }
 }
 
-async function changeUserRole(u, roleName) {
+async function changeUserRole(u, planCode) {
   try {
-    await api.patch(`/admin/users/${u.id}`, { role_name: roleName })
+    await api.post(`/admin/users/${u.id}/subscription`, {
+      plan_code: planCode,
+      duration_days: 30,
+      reason: 'Изменение тарифа через панель администратора',
+    })
     await loadAll()
-    msg.value = `Тариф пользователя ${u.email} изменен на ${roleName}`
+    msg.value = `Тариф пользователя ${u.email} изменен`
   } catch (e) {
-    err.value = e.response?.data?.detail || 'Не удалось изменить роль пользователя'
+    err.value = e.response?.data?.detail || 'Не удалось изменить тариф пользователя'
   }
 }
 
@@ -388,8 +405,14 @@ async function rescrapeProduct(productId) {
   rescrapingId.value = productId
   err.value = ''
   try {
-    const { data } = await api.post(`/admin/products/${productId}/rescrape`)
-    msg.value = `Товар обновлен: новая цена ${data.new_price} ₽`
+    const { data } = await api.post('/admin/force-reparse', {
+      product_id: productId,
+      simulate_price_drop_pct: 0,
+    })
+    const first = data.reparsed_products?.[0]
+    msg.value = first
+      ? `Товар «${first.title}» обновлен: актуальная цена ${first.new_price} ₽`
+      : 'Данные товара обновлены'
     await loadAll()
   } catch (e) {
     err.value = e.response?.data?.detail || 'Ошибка при обновлении товара'
@@ -401,8 +424,8 @@ async function rescrapeProduct(productId) {
 async function runMaintenance() {
   runningMaint.value = true
   try {
-    await api.post('/admin/maintenance/cleanup')
-    msg.value = 'Оптимизация базы данных и очистка устаревших сессий успешно выполнены'
+    await api.post('/admin/optimize-catalog')
+    msg.value = 'Оптимизация каталога и архивация неактивных товаров успешно выполнены'
     await loadAll()
   } catch (e) {
     err.value = e.response?.data?.detail || 'Ошибка обслуживания БД'

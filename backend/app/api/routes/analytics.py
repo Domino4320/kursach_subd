@@ -86,6 +86,13 @@ async def get_product_price_history(
         .order_by(PriceHistory.recorded_at.asc())
     )
     rows = (await db.execute(stmt)).scalars().all()
+    if len(rows) < 5:
+        stmt_all = (
+            select(PriceHistory)
+            .where(PriceHistory.product_id == product_id)
+            .order_by(PriceHistory.recorded_at.asc())
+        )
+        rows = (await db.execute(stmt_all)).scalars().all()
 
     points = [
         {
@@ -314,6 +321,14 @@ async def export_product_analytics(
         .order_by(PriceHistory.recorded_at.asc())
     )
     hist_rows = (await db.execute(hist_stmt)).scalars().all()
+    if not hist_rows:
+        hist_rows = (
+            await db.execute(
+                select(PriceHistory)
+                .where(PriceHistory.product_id == product_id)
+                .order_by(PriceHistory.recorded_at.asc())
+            )
+        ).scalars().all()
     if not hist_rows:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
