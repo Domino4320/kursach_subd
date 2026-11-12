@@ -45,6 +45,8 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(120), nullable=False, default="Пользователь")
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role_id: Mapped[int] = mapped_column(Integer, ForeignKey("roles.id", ondelete="RESTRICT"), nullable=False)
+    is_email_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    email_verified_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     is_blocked: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
     block_reason: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     blocked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)

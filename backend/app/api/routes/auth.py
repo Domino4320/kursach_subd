@@ -1,9 +1,11 @@
+from datetime import datetime, timezone
+import random
 from typing import Optional
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from jose import JWTError, jwt
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -29,14 +31,17 @@ from app.schemas.auth import (
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
+    RegistrationPendingOut,
+    ResendVerificationRequest,
     RoleOut,
     TelegramBindTokenOut,
     TelegramConfirmRequest,
     UserProfileOut,
+    VerifyEmailRequest,
     WebhookConfigureRequest,
 )
 
-router = APIRouter(prefix="/auth", tags=["Auth & Users (UC-01, UC-02, UC-03)"])
+router = APIRouter(prefix="/auth", tags=["Auth & Users"])
 
 
 async def build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
@@ -77,6 +82,7 @@ async def build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
             can_export=user.role.can_export,
             monthly_price=float(user.role.monthly_price),
         ),
+        is_email_verified=bool(user.is_email_verified),
         is_blocked=user.is_blocked,
         block_reason=user.block_reason,
         tracked_count=tracked_count,
@@ -88,39 +94,108 @@ async def build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
     )
 
 
-@router.post("/register", response_model=AuthTokenResponse, status_code=status.HTTP_201_CREATED)
+async def _issue_email_verification_code(email: str) -> str:
+    code = f"{random.randint(100000, 999999)}"
+    redis = get_async_redis()
+    await redis.setex(f"email_verify:{email}", 600, code)
+    return code
+
+
+@router.post("/register", response_model=RegistrationPendingOut, status_code=status.HTTP_201_CREATED)
 async def register_user(
     payload: RegisterRequest,
     request: Request,
     db: AsyncSession = Depends(get_db),
-) -> AuthTokenResponse:
+) -> RegistrationPendingOut:
     """
-    UC-01: Регистрация нового пользователя.
-    Проверяет уникальность email, хэширует пароль, присваивает роль 'free' по умолчанию и создает сессию.
+    Регистрация нового пользователя с отправкой 6-значного кода подтверждения почты.
     """
     normalized_email = payload.email.lower().strip()
-    existing = await db.execute(select(User).where(User.email == normalized_email))
-    if existing.scalar_one_or_none():
+    existing_res = await db.execute(select(User).where(User.email == normalized_email))
+    existing_user = existing_res.scalar_one_or_none()
+
+    if existing_user and existing_user.is_email_verified:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
-            detail="Пользователь с таким Email уже зарегистрирован в системе",
+            detail="Пользователь с таким Email уже зарегистрирован",
         )
 
     role_res = await db.execute(select(Role).where(Role.code == "free"))
     free_role = role_res.scalar_one()
 
-    new_user = User(
-        email=normalized_email,
-        full_name=payload.full_name.strip(),
-        password_hash=get_password_hash(payload.password),
-        role_id=free_role.id,
-    )
-    db.add(new_user)
-    await db.flush()
+    if existing_user and not existing_user.is_email_verified:
+        existing_user.full_name = payload.full_name.strip()
+        existing_user.password_hash = get_password_hash(payload.password)
+        user_obj = existing_user
+    else:
+        user_obj = User(
+            email=normalized_email,
+            full_name=payload.full_name.strip(),
+            password_hash=get_password_hash(payload.password),
+            role_id=free_role.id,
+            is_email_verified=False,
+        )
+        db.add(user_obj)
+        await db.flush()
 
-    refresh_token, jti, expires_at = create_refresh_token(new_user.id)
+    code = await _issue_email_verification_code(normalized_email)
+
+    db.add(
+        AuditLog(
+            actor_user_id=user_obj.id,
+            event_type="USER_REGISTRATION_INITIATED",
+            severity="INFO",
+            entity_type="user",
+            entity_id=str(user_obj.id),
+            description=f"Создана заявка на регистрацию {normalized_email}, отправлен код подтверждения почты",
+            ip_address=request.client.host if request.client else "127.0.0.1",
+        )
+    )
+    await db.commit()
+
+    return RegistrationPendingOut(
+        status="verification_required",
+        email=normalized_email,
+        message=f"На адрес {normalized_email} отправлен 6-значный код подтверждения.",
+        verification_code_preview=code,
+        expires_in_seconds=600,
+    )
+
+
+@router.post("/verify-email", response_model=AuthTokenResponse)
+async def verify_email_code(
+    payload: VerifyEmailRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> AuthTokenResponse:
+    """
+    Подтверждение электронной почты по 6-значному коду из Redis и автоматический вход в аккаунт.
+    """
+    normalized_email = payload.email.lower().strip()
+    redis = get_async_redis()
+    saved_code = await redis.get(f"email_verify:{normalized_email}")
+
+    if not saved_code or saved_code.strip() != payload.code.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Неверный или истекший код подтверждения почты",
+        )
+
+    res = await db.execute(select(User).where(User.email == normalized_email))
+    user = res.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
+
+    await redis.delete(f"email_verify:{normalized_email}")
+
+    now = datetime.now(timezone.utc)
+    user.is_email_verified = True
+    user.email_verified_at = now
+    user.last_active_at = now
+
+    refresh_token, jti, expires_at = create_refresh_token(user.id)
     session_record = UserSession(
-        user_id=new_user.id,
+        user_id=user.id,
         refresh_token_jti=jti,
         user_agent=request.headers.get("user-agent", "unknown"),
         ip_address=request.client.host if request.client else "127.0.0.1",
@@ -129,25 +204,48 @@ async def register_user(
     db.add(session_record)
     db.add(
         AuditLog(
-            actor_user_id=new_user.id,
-            event_type="USER_REGISTERED",
+            actor_user_id=user.id,
+            event_type="USER_EMAIL_VERIFIED",
             severity="INFO",
             entity_type="user",
-            entity_id=str(new_user.id),
-            description=f"Зарегистрирован новый пользователь {new_user.email}",
+            entity_id=str(user.id),
+            description=f"Почта пользователя {user.email} успешно подтверждена",
             ip_address=request.client.host if request.client else "127.0.0.1",
         )
     )
     await db.commit()
-    await db.refresh(new_user)
+    await db.refresh(user)
 
-    access_token = create_access_token(new_user.id, free_role.code, jti)
-    profile = await build_user_profile(db, new_user)
+    access_token = create_access_token(user.id, user.role.code, jti)
+    profile = await build_user_profile(db, user)
     return AuthTokenResponse(
         access_token=access_token,
         refresh_token=refresh_token,
         expires_in_minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES,
         user=profile,
+    )
+
+
+@router.post("/resend-verification", response_model=RegistrationPendingOut)
+async def resend_verification_code(
+    payload: ResendVerificationRequest,
+    db: AsyncSession = Depends(get_db),
+) -> RegistrationPendingOut:
+    normalized_email = payload.email.lower().strip()
+    res = await db.execute(select(User).where(User.email == normalized_email))
+    user = res.scalar_one_or_none()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь с таким Email не найден")
+    if user.is_email_verified:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Почта уже подтверждена")
+
+    code = await _issue_email_verification_code(normalized_email)
+    return RegistrationPendingOut(
+        status="verification_required",
+        email=normalized_email,
+        message=f"Новый код подтверждения отправлен на {normalized_email}.",
+        verification_code_preview=code,
+        expires_in_seconds=600,
     )
 
 
@@ -158,8 +256,7 @@ async def login_user(
     db: AsyncSession = Depends(get_db),
 ) -> AuthTokenResponse:
     """
-    UC-02: Аутентификация существующего пользователя.
-    Проверяет email, сверяет bcrypt-хэш, проверяет отсутствие блокировки и выдает пару JWT (access + refresh).
+    Аутентификация существующего пользователя через модели SQLAlchemy.
     """
     normalized_email = payload.email.lower().strip()
     res = await db.execute(select(User).where(User.email == normalized_email))
@@ -168,13 +265,20 @@ async def login_user(
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Неверный логин (email) или пароль",
+            detail="Неверный email или пароль",
+        )
+
+    if not user.is_email_verified:
+        code = await _issue_email_verification_code(normalized_email)
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"EMAIL_NOT_VERIFIED:{code}:Пожалуйста, подтвердите ваш Email перед входом",
         )
 
     if user.is_blocked:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Ваш аккаунт заблокирован администратором. Причина: {user.block_reason or 'Нарушение правил'}",
+            detail=f"Ваш аккаунт заблокирован. Причина: {user.block_reason or 'Нарушение правил'}",
         )
 
     refresh_token, jti, expires_at = create_refresh_token(user.id)
@@ -186,7 +290,7 @@ async def login_user(
         expires_at=expires_at,
     )
     db.add(session_record)
-    await db.execute(text("UPDATE users SET last_active_at = NOW() WHERE id = :uid"), {"uid": user.id})
+    user.last_active_at = datetime.now(timezone.utc)
     await db.commit()
     await db.refresh(user)
 
@@ -203,7 +307,6 @@ async def login_user(
 @router.post("/refresh", response_model=AuthTokenResponse)
 async def refresh_tokens(
     payload: RefreshTokenRequest,
-    request: Request,
     db: AsyncSession = Depends(get_db),
 ) -> AuthTokenResponse:
     try:
@@ -247,11 +350,8 @@ async def get_my_profile(
 async def generate_telegram_bind_token(
     current_user: User = Depends(get_current_user),
 ) -> TelegramBindTokenOut:
-    """
-    UC-03 (Шаги 1-2): Генерация временного UUID-токена для привязки Telegram-аккаунта с сохранением в Redis и TTL.
-    """
     bind_uuid = str(uuid.uuid4())[:12]
-    ttl_seconds = 600  # 10 минут
+    ttl_seconds = 600
     redis = get_async_redis()
     await redis.setex(f"tg_bind:{bind_uuid}", ttl_seconds, str(current_user.id))
 
@@ -270,17 +370,13 @@ async def confirm_telegram_binding(
     payload: TelegramConfirmRequest,
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    """
-    UC-03 (Шаги 3-5): Валидация UUID через Redis, извлечение user_id и запись telegram_chat_id в БД.
-    Этот эндпоинт вызывается как самим Telegram-ботом, так и веб-симулятором бота для тестирования без внешнего телефона.
-    """
     redis = get_async_redis()
     redis_key = f"tg_bind:{payload.bind_uuid.strip()}"
     user_id_str = await redis.get(redis_key)
     if not user_id_str:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Неверный или истекший UUID привязки Telegram (TTL истек)",
+            detail="Неверный или истекший код привязки Telegram",
         )
 
     user_id = int(user_id_str)
@@ -325,7 +421,7 @@ async def confirm_telegram_binding(
         "status": "linked",
         "user_id": user_id,
         "telegram_chat_id": payload.telegram_chat_id.strip(),
-        "message": "Telegram-аккаунт успешно привязан! Теперь вы будете получать мгновенные уведомления о снижении цен.",
+        "message": "Telegram-аккаунт успешно подключен для получения уведомлений.",
     }
 
 

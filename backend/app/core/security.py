@@ -96,11 +96,8 @@ async def get_current_user(
             detail=f"Аккаунт заблокирован. Причина: {user.block_reason or 'Нарушение правил сервиса'}",
         )
 
-    # Обновляем last_active_at пользователя (для Вопроса оптимизации №2 — учет активности пользователей)
-    await db.execute(
-        text("UPDATE users SET last_active_at = NOW() WHERE id = :uid"),
-        {"uid": user.id},
-    )
+    # Обновляем last_active_at пользователя через ORM
+    user.last_active_at = datetime.now(timezone.utc)
     await db.commit()
 
     return user
