@@ -37,6 +37,8 @@ CREATE TABLE IF NOT EXISTS users (
     full_name VARCHAR(120) NOT NULL DEFAULT 'Пользователь',
     password_hash VARCHAR(255) NOT NULL,
     role_id INT NOT NULL REFERENCES roles(id) ON DELETE RESTRICT,
+    is_email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+    email_verified_at TIMESTAMPTZ,
     is_blocked BOOLEAN NOT NULL DEFAULT FALSE,
     block_reason TEXT,
     blocked_at TIMESTAMPTZ,

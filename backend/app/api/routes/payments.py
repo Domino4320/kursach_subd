@@ -178,16 +178,24 @@ async def get_my_payments(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
-    rows = await db.execute(
-        text(
-            """
-            SELECT id, external_payment_id, plan_code, duration_days, amount, currency,
-                   status, failure_reason, created_at, paid_at
-            FROM payments
-            WHERE user_id = :uid
-            ORDER BY created_at DESC
-            """
-        ),
-        {"uid": current_user.id},
+    stmt = (
+        select(Payment)
+        .where(Payment.user_id == current_user.id)
+        .order_by(Payment.created_at.desc())
     )
-    return [dict(r) for r in rows.mappings().all()]
+    rows = (await db.execute(stmt)).scalars().all()
+    return [
+        {
+            "id": p.id,
+            "external_payment_id": p.external_payment_id,
+            "plan_code": p.plan_code,
+            "duration_days": p.duration_days,
+            "amount": float(p.amount),
+            "currency": p.currency,
+            "status": p.status,
+            "failure_reason": p.failure_reason,
+            "created_at": p.created_at,
+            "paid_at": p.paid_at,
+        }
+        for p in rows
+    ]

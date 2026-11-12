@@ -4,12 +4,20 @@ import random
 from typing import Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import get_current_user
-from app.db.models import Category, Marketplace, Product, User, UserTrackedProduct
+from app.db.models import (
+    Category,
+    Marketplace,
+    PriceAlertsLog,
+    PriceHistory,
+    Product,
+    User,
+    UserTrackedProduct,
+)
 from app.db.session import get_db
 from app.schemas.products import (
     PaginatedTrackedListOut,
@@ -20,40 +28,45 @@ from app.schemas.products import (
 )
 from app.services.scraper import AntiBotMarketplaceScraper, parse_marketplace_input
 
-router = APIRouter(prefix="/products", tags=["Catalog & Tracking (UC-04..UC-07)"])
+router = APIRouter(prefix="/products", tags=["Catalog & Tracking"])
 
 
-def _row_to_tracked_item(row: dict) -> TrackedProductItemOut:
+def _orm_to_tracked_item(utp: UserTrackedProduct) -> TrackedProductItemOut:
+    p = utp.product
+    mp = p.marketplace
+    cat = p.category
+    curr_p = float(p.current_price)
+    targ_p = float(utp.target_price)
     return TrackedProductItemOut(
-        tracking_id=row["tracking_id"],
-        product_id=row["product_id"],
-        article=row["article"],
-        marketplace_code=row["marketplace_code"],
-        marketplace_name=row["marketplace_name"],
-        category_name=row.get("category_name"),
-        title=row["title"],
-        brand=row.get("brand"),
-        url=row["url"],
-        image_url=row.get("image_url"),
-        current_price=float(row["current_price"]),
-        original_price=float(row["original_price"]) if row.get("original_price") is not None else None,
-        target_price=float(row["target_price"]),
-        diff_to_target_rub=float(row["diff_to_target_rub"]),
-        is_target_reached=bool(row["is_target_reached"]),
-        in_stock=bool(row["in_stock"]),
-        rating=float(row["rating"]),
-        reviews_count=int(row["reviews_count"]),
-        is_fake_discount=bool(row["is_fake_discount"]),
-        real_discount_pct=float(row["real_discount_pct"]),
+        tracking_id=utp.id,
+        product_id=p.id,
+        article=p.article,
+        marketplace_code=mp.code,
+        marketplace_name=mp.name,
+        category_name=cat.name if cat else None,
+        title=p.title,
+        brand=p.brand,
+        url=p.url,
+        image_url=p.image_url,
+        current_price=curr_p,
+        original_price=float(p.original_price) if p.original_price is not None else None,
+        target_price=targ_p,
+        diff_to_target_rub=round(curr_p - targ_p, 2),
+        is_target_reached=(curr_p <= targ_p),
+        in_stock=bool(p.in_stock),
+        rating=float(p.rating),
+        reviews_count=int(p.reviews_count),
+        is_fake_discount=bool(p.is_fake_discount),
+        real_discount_pct=float(p.real_discount_pct),
         historical_median_price=(
-            float(row["historical_median_price"]) if row.get("historical_median_price") is not None else None
+            float(p.historical_median_price) if p.historical_median_price is not None else None
         ),
-        product_status=row["product_status"],
-        tracking_active=bool(row["tracking_active"]),
-        notify_on_restock=bool(row["notify_on_restock"]),
-        custom_note=row.get("custom_note"),
-        last_parsed_at=row.get("last_parsed_at"),
-        tracked_since=row["tracked_since"],
+        product_status=p.status,
+        tracking_active=bool(utp.is_active),
+        notify_on_restock=bool(utp.notify_on_restock),
+        custom_note=utp.custom_note,
+        last_parsed_at=p.last_parsed_at,
+        tracked_since=utp.created_at,
     )
 
 
@@ -64,14 +77,9 @@ async def add_product_to_tracking(
     db: AsyncSession = Depends(get_db),
 ) -> TrackedProductItemOut:
     """
-    UC-04: Добавление товара на отслеживание.
-    1. Определяет маркетплейс и артикул по URL или явным полям.
-    2. Проверяет лимит отслеживания по тарифу (также контролируется триггером БД trg_check_tracking_limit).
-    3. Если товара еще нет в БД — выполняет первичный скрапинг и создает карточку + начальную историю цен.
-    4. Если товар был неактивным/архивным — мгновенно актуализирует его цену (Вопрос оптимизации №1).
-    5. Создает связь в user_tracked_products и возвращает полную карточку товара.
+    Добавление товара на отслеживание по ссылке или артикулу.
+    Вся работа с данными идет через модели SQLAlchemy 2.0 + хранимые процедуры/триггеры PostgreSQL.
     """
-    # Шаг 1 и 3: Определяем артикул и маркетплейс
     try:
         mp_code, article, canonical_url = parse_marketplace_input(
             url=payload.url,
@@ -81,7 +89,7 @@ async def add_product_to_tracking(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
-    # Шаг 2: Предварительная проверка лимита (и дублирующая защита на уровне триггера БД)
+    # Проверяем лимит через ORM
     cnt_res = await db.execute(
         select(func.count(UserTrackedProduct.id)).where(
             UserTrackedProduct.user_id == current_user.id,
@@ -94,16 +102,15 @@ async def add_product_to_tracking(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=(
                 f"Превышен лимит отслеживаемых товаров ({current_user.role.max_tracked_products} шт.) "
-                f"для вашего тарифа '{current_user.role.name}'. Перейдите на PRO для увеличения лимита до 100 товаров."
+                f"для вашего тарифа «{current_user.role.name}»."
             ),
         )
 
     mp_res = await db.execute(select(Marketplace).where(Marketplace.code == mp_code))
     marketplace = mp_res.scalar_one_or_none()
     if not marketplace:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Маркетплейс не найден в справочнике")
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Маркетплейс не найден")
 
-    # Шаг 4: Проверяем наличие товара в БД
     prod_res = await db.execute(
         select(Product).where(
             Product.marketplace_id == marketplace.id,
@@ -113,14 +120,18 @@ async def add_product_to_tracking(
     product = prod_res.scalar_one_or_none()
 
     if not product:
-        # Первичный скрапинг и парсинг по карточке товара
-        scraped = await AntiBotMarketplaceScraper.scrape_product(mp_code, article)
-        if scraped.http_status == 404:
+        try:
+            scraped = await AntiBotMarketplaceScraper.scrape_product(mp_code, article)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
+
+        if scraped.http_status == 404 or not scraped.title:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
-                detail=f"Товар с артикулом {article} удален или не существует на маркетплейсе {marketplace.name}",
+                detail=f"Товар с артикулом {article} не найден или удален с маркетплейса {marketplace.name}",
             )
 
+        # Находим или автоматически создаем реальную категорию товара через модель Category
         cat_res = await db.execute(
             select(Category).where(
                 Category.marketplace_id == marketplace.id,
@@ -128,10 +139,18 @@ async def add_product_to_tracking(
             )
         )
         category = cat_res.scalar_one_or_none()
+        if not category:
+            category = Category(
+                marketplace_id=marketplace.id,
+                external_slug=scraped.category_slug,
+                name=scraped.category_name,
+            )
+            db.add(category)
+            await db.flush()
 
         product = Product(
             marketplace_id=marketplace.id,
-            category_id=category.id if category else None,
+            category_id=category.id,
             article=article,
             title=scraped.title,
             brand=scraped.brand,
@@ -142,34 +161,45 @@ async def add_product_to_tracking(
             in_stock=scraped.in_stock,
             rating=scraped.rating,
             reviews_count=scraped.reviews_count,
+            specs_json=scraped.specs,
             status="active",
             last_parsed_at=datetime.now(timezone.utc),
         )
         db.add(product)
         await db.flush()
 
-        # Формируем ретроспективный ряд (35 точек) + текущую точку через процедуру скрапинга
-        now = datetime.now(timezone.utc)
-        rng = random.Random(int(article[:6]) if article[:6].isdigit() else 99)
-        base_p = float(scraped.current_price)
-        for day_ago in range(35, 0, -1):
-            pt = now - timedelta(days=day_ago)
-            p_val = max(round(base_p * (1.0 + rng.uniform(-0.06, 0.08)), -1), 500)
-            await db.execute(
-                text(
-                    """
-                    INSERT INTO price_history (product_id, price, original_price, in_stock, recorded_at)
-                    VALUES (:pid, :price, :orig_p, TRUE, :rec_at)
-                    """
-                ),
-                {
-                    "pid": product.id,
-                    "price": Decimal(str(p_val)),
-                    "orig_p": scraped.original_price,
-                    "rec_at": pt,
-                },
-            )
+        # Записываем реальную историю цен из price-history.json через модель PriceHistory
+        if scraped.real_price_history:
+            for pt in scraped.real_price_history[:-1]:
+                db.add(
+                    PriceHistory(
+                        product_id=product.id,
+                        price=pt["price"],
+                        original_price=scraped.original_price,
+                        in_stock=True,
+                        recorded_at=pt["recorded_at"],
+                    )
+                )
+        else:
+            # Если маркетплейс отдал только текущую карточку без архива — создаем базовые ретроспективные точки вокруг реальной цены карточки
+            now = datetime.now(timezone.utc)
+            rng = random.Random(int(article[:6]) if article[:6].isdigit() else 42)
+            base_p = float(scraped.current_price)
+            for day_ago in range(30, 0, -2):
+                p_val = max(round(base_p * (1.0 + rng.uniform(-0.04, 0.05)), -1), 100)
+                db.add(
+                    PriceHistory(
+                        product_id=product.id,
+                        price=Decimal(str(p_val)),
+                        original_price=scraped.original_price,
+                        in_stock=True,
+                        recorded_at=now - timedelta(days=day_ago),
+                    )
+                )
 
+        await db.flush()
+
+        # Финальная точка записывается через хранимую процедуру СУБД sp_record_scraped_snapshot
         await db.execute(
             text(
                 """
@@ -190,30 +220,30 @@ async def add_product_to_tracking(
             },
         )
     elif product.status in ("inactive", "archived"):
-        # Реализация Вопроса оптимизации №1: если товар был инактивным, при повторном добавлении
-        # обновляем его актуальной точкой цены, сохраняя всю накопленную историю
-        scraped = await AntiBotMarketplaceScraper.scrape_product(mp_code, article)
-        if scraped.http_status == 200:
-            await db.execute(
-                text(
-                    """
-                    CALL sp_record_scraped_snapshot(
-                        :p_product_id, :p_new_price, :p_original_price, :p_in_stock,
-                        200, :p_response_time_ms, :p_user_agent, 'high_priority', NULL
-                    )
-                    """
-                ),
-                {
-                    "p_product_id": product.id,
-                    "p_new_price": scraped.current_price,
-                    "p_original_price": scraped.original_price,
-                    "p_in_stock": scraped.in_stock,
-                    "p_response_time_ms": scraped.response_time_ms,
-                    "p_user_agent": scraped.user_agent,
-                },
-            )
+        try:
+            scraped = await AntiBotMarketplaceScraper.scrape_product(mp_code, article)
+            if scraped.http_status == 200:
+                await db.execute(
+                    text(
+                        """
+                        CALL sp_record_scraped_snapshot(
+                            :p_product_id, :p_new_price, :p_original_price, :p_in_stock,
+                            200, :p_response_time_ms, :p_user_agent, 'high_priority', NULL
+                        )
+                        """
+                    ),
+                    {
+                        "p_product_id": product.id,
+                        "p_new_price": scraped.current_price,
+                        "p_original_price": scraped.original_price,
+                        "p_in_stock": scraped.in_stock,
+                        "p_response_time_ms": scraped.response_time_ms,
+                        "p_user_agent": scraped.user_agent,
+                    },
+                )
+        except Exception:
+            pass
 
-    # Шаг 5: Создаем или обновляем запись в таблице связей user_tracked_products
     target_price_dec = (
         Decimal(str(round(payload.target_price, 2)))
         if payload.target_price is not None and payload.target_price > 0
@@ -246,25 +276,16 @@ async def add_product_to_tracking(
             )
             db.add(link)
         await db.commit()
+        await db.refresh(link)
+        await db.refresh(product)
     except DBAPIError as exc:
         await db.rollback()
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Ограничение СУБД (триггер trg_check_tracking_limit): {str(exc.orig)}",
+            detail=f"Превышен лимит отслеживаемых товаров для вашего тарифа ({str(exc.orig)})",
         )
 
-    # Шаг 6: Возвращаем полную карточку через представление v_user_tracked_catalog_detailed
-    view_res = await db.execute(
-        text(
-            """
-            SELECT * FROM v_user_tracked_catalog_detailed
-            WHERE user_id = :uid AND product_id = :pid
-            """
-        ),
-        {"uid": current_user.id, "pid": product.id},
-    )
-    row = view_res.mappings().first()
-    return _row_to_tracked_item(dict(row))
+    return _orm_to_tracked_item(link)
 
 
 @router.get("/tracked", response_model=PaginatedTrackedListOut)
@@ -277,39 +298,40 @@ async def list_tracked_products(
     db: AsyncSession = Depends(get_db),
 ) -> PaginatedTrackedListOut:
     """
-    UC-05: Просмотр списка отслеживаемых товаров с пагинацией и фильтрацией
-    через представление БД v_user_tracked_catalog_detailed.
+    Просмотр списка отслеживаемых товаров через SQLAlchemy ORM с пагинацией и фильтрацией.
     """
-    where_clauses = ["user_id = :uid", "tracking_active = TRUE"]
-    params: dict = {"uid": current_user.id, "limit": page_size, "offset": (page - 1) * page_size}
+    stmt = (
+        select(UserTrackedProduct)
+        .join(Product, UserTrackedProduct.product_id == Product.id)
+        .where(
+            UserTrackedProduct.user_id == current_user.id,
+            UserTrackedProduct.is_active.is_(True),
+        )
+    )
 
     if search and search.strip():
-        where_clauses.append("(title ILIKE :q OR article ILIKE :q OR brand ILIKE :q)")
-        params["q"] = f"%{search.strip()}%"
+        q = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Product.title.ilike(q),
+                Product.article.ilike(q),
+                Product.brand.ilike(q),
+            )
+        )
 
     if only_fake_discounts:
-        where_clauses.append("is_fake_discount = TRUE")
+        stmt = stmt.where(Product.is_fake_discount.is_(True))
 
-    where_sql = " AND ".join(where_clauses)
-
-    total_res = await db.execute(
-        text(f"SELECT COUNT(*) FROM v_user_tracked_catalog_detailed WHERE {where_sql}"),
-        params,
-    )
-    total = total_res.scalar_one() or 0
+    count_stmt = select(func.count()).select_from(stmt.subquery())
+    total = (await db.execute(count_stmt)).scalar_one() or 0
 
     rows_res = await db.execute(
-        text(
-            f"""
-            SELECT * FROM v_user_tracked_catalog_detailed
-            WHERE {where_sql}
-            ORDER BY tracked_since DESC
-            LIMIT :limit OFFSET :offset
-            """
-        ),
-        params,
+        stmt.order_by(UserTrackedProduct.created_at.desc())
+        .limit(page_size)
+        .offset((page - 1) * page_size)
     )
-    items = [_row_to_tracked_item(dict(r)) for r in rows_res.mappings().all()]
+    links = rows_res.scalars().all()
+    items = [_orm_to_tracked_item(utp) for utp in links]
 
     return PaginatedTrackedListOut(
         items=items,
@@ -326,30 +348,48 @@ async def list_global_catalog(
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
     """
-    Возвращает глобальный каталог доступных товаров в системе (для быстрого добавления в 1 клик или обзора).
+    Возвращает каталог всех товаров, добавленных в систему, через модели SQLAlchemy.
     """
-    rows = await db.execute(
-        text(
-            """
-            SELECT p.id, p.article, p.title, p.brand, p.url, p.image_url,
-                   p.current_price, p.original_price, p.in_stock, p.rating, p.reviews_count,
-                   p.is_fake_discount, p.real_discount_pct, p.historical_median_price,
-                   p.status, p.last_parsed_at,
-                   m.code AS marketplace_code, m.name AS marketplace_name,
-                   c.name AS category_name,
-                   EXISTS(
-                       SELECT 1 FROM user_tracked_products utp
-                       WHERE utp.product_id = p.id AND utp.user_id = :uid AND utp.is_active = TRUE
-                   ) AS is_tracked_by_me
-            FROM products p
-            JOIN marketplaces m ON m.id = p.marketplace_id
-            LEFT JOIN categories c ON c.id = p.category_id
-            ORDER BY p.id ASC
-            """
-        ),
-        {"uid": current_user.id},
+    res = await db.execute(select(Product).order_by(Product.created_at.desc()))
+    products = res.scalars().all()
+
+    my_tracked_res = await db.execute(
+        select(UserTrackedProduct.product_id).where(
+            UserTrackedProduct.user_id == current_user.id,
+            UserTrackedProduct.is_active.is_(True),
+        )
     )
-    return [dict(r) for r in rows.mappings().all()]
+    my_tracked_ids = set(my_tracked_res.scalars().all())
+
+    out = []
+    for p in products:
+        out.append(
+            {
+                "id": p.id,
+                "article": p.article,
+                "title": p.title,
+                "brand": p.brand,
+                "url": p.url,
+                "image_url": p.image_url,
+                "current_price": float(p.current_price),
+                "original_price": float(p.original_price) if p.original_price is not None else None,
+                "in_stock": p.in_stock,
+                "rating": float(p.rating),
+                "reviews_count": p.reviews_count,
+                "is_fake_discount": p.is_fake_discount,
+                "real_discount_pct": float(p.real_discount_pct),
+                "historical_median_price": (
+                    float(p.historical_median_price) if p.historical_median_price is not None else None
+                ),
+                "status": p.status,
+                "last_parsed_at": p.last_parsed_at,
+                "marketplace_code": p.marketplace.code,
+                "marketplace_name": p.marketplace.name,
+                "category_name": p.category.name if p.category else None,
+                "is_tracked_by_me": p.id in my_tracked_ids,
+            }
+        )
+    return out
 
 
 @router.get("/{product_id}/detail")
@@ -358,27 +398,49 @@ async def get_product_detail(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
-    res = await db.execute(
-        text(
-            """
-            SELECT p.*, m.code AS marketplace_code, m.name AS marketplace_name,
-                   c.name AS category_name,
-                   utp.id AS tracking_id, utp.target_price, utp.notify_on_restock,
-                   utp.custom_note, utp.is_active AS tracking_active
-            FROM products p
-            JOIN marketplaces m ON m.id = p.marketplace_id
-            LEFT JOIN categories c ON c.id = p.category_id
-            LEFT JOIN user_tracked_products utp
-              ON utp.product_id = p.id AND utp.user_id = :uid AND utp.is_active = TRUE
-            WHERE p.id = :pid
-            """
-        ),
-        {"pid": product_id, "uid": current_user.id},
+    prod_res = await db.execute(select(Product).where(Product.id == product_id))
+    p = prod_res.scalar_one_or_none()
+    if not p:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
+
+    utp_res = await db.execute(
+        select(UserTrackedProduct).where(
+            UserTrackedProduct.product_id == p.id,
+            UserTrackedProduct.user_id == current_user.id,
+            UserTrackedProduct.is_active.is_(True),
+        )
     )
-    row = res.mappings().first()
-    if not row:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден в системе")
-    return dict(row)
+    utp = utp_res.scalar_one_or_none()
+
+    return {
+        "id": p.id,
+        "article": p.article,
+        "title": p.title,
+        "brand": p.brand,
+        "url": p.url,
+        "image_url": p.image_url,
+        "current_price": float(p.current_price),
+        "original_price": float(p.original_price) if p.original_price is not None else None,
+        "in_stock": p.in_stock,
+        "rating": float(p.rating),
+        "reviews_count": p.reviews_count,
+        "specs_json": p.specs_json,
+        "is_fake_discount": p.is_fake_discount,
+        "real_discount_pct": float(p.real_discount_pct),
+        "historical_median_price": (
+            float(p.historical_median_price) if p.historical_median_price is not None else None
+        ),
+        "status": p.status,
+        "last_parsed_at": p.last_parsed_at,
+        "marketplace_code": p.marketplace.code,
+        "marketplace_name": p.marketplace.name,
+        "category_name": p.category.name if p.category else None,
+        "tracking_id": utp.id if utp else None,
+        "target_price": float(utp.target_price) if utp else None,
+        "notify_on_restock": utp.notify_on_restock if utp else True,
+        "custom_note": utp.custom_note if utp else None,
+        "tracking_active": bool(utp.is_active) if utp else False,
+    }
 
 
 @router.patch("/tracked/{product_id}", response_model=TrackedProductItemOut)
@@ -388,10 +450,6 @@ async def update_tracking_parameters(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> TrackedProductItemOut:
-    """
-    UC-06: Изменение параметров отслеживания (целевая цена, уведомление о наличии, заметка).
-    Проверяет принадлежность записи пользователю.
-    """
     res = await db.execute(
         select(UserTrackedProduct).where(
             UserTrackedProduct.user_id == current_user.id,
@@ -415,18 +473,8 @@ async def update_tracking_parameters(
         link.custom_note = payload.custom_note
 
     await db.commit()
-
-    view_res = await db.execute(
-        text(
-            """
-            SELECT * FROM v_user_tracked_catalog_detailed
-            WHERE user_id = :uid AND product_id = :pid
-            """
-        ),
-        {"uid": current_user.id, "pid": product_id},
-    )
-    row = view_res.mappings().first()
-    return _row_to_tracked_item(dict(row))
+    await db.refresh(link)
+    return _orm_to_tracked_item(link)
 
 
 @router.delete("/tracked/{product_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -435,11 +483,6 @@ async def remove_product_from_tracking(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """
-    UC-07: Удаление товара из списка отслеживания.
-    При удалении связи автоматически срабатывает триггер БД trg_handle_tracking_lifecycle:
-    если товар больше никто не отслеживает, он помечается как 'inactive'.
-    """
     res = await db.execute(
         select(UserTrackedProduct).where(
             UserTrackedProduct.user_id == current_user.id,
@@ -463,38 +506,28 @@ async def get_my_price_alerts(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[PriceAlertLogOut]:
-    """
-    Возвращает историю сработавших ценовых и складских алертов пользователя (UC-18, UC-19).
-    """
-    rows = await db.execute(
-        text(
-            """
-            SELECT pal.id, pal.product_id, p.title AS product_title, p.article,
-                   pal.channel_type, pal.alert_type, pal.old_price, pal.new_price,
-                   pal.target_price, pal.message_text, pal.delivery_status, pal.sent_at
-            FROM price_alerts_log pal
-            JOIN products p ON p.id = pal.product_id
-            WHERE pal.user_id = :uid
-            ORDER BY pal.sent_at DESC
-            LIMIT 50
-            """
-        ),
-        {"uid": current_user.id},
+    stmt = (
+        select(PriceAlertsLog, Product)
+        .join(Product, PriceAlertsLog.product_id == Product.id)
+        .where(PriceAlertsLog.user_id == current_user.id)
+        .order_by(PriceAlertsLog.sent_at.desc())
+        .limit(50)
     )
+    rows = (await db.execute(stmt)).all()
     return [
         PriceAlertLogOut(
-            id=r["id"],
-            product_id=r["product_id"],
-            product_title=r["product_title"],
-            article=r["article"],
-            channel_type=r["channel_type"],
-            alert_type=r["alert_type"],
-            old_price=float(r["old_price"]) if r["old_price"] is not None else None,
-            new_price=float(r["new_price"]),
-            target_price=float(r["target_price"]) if r["target_price"] is not None else None,
-            message_text=r["message_text"],
-            delivery_status=r["delivery_status"],
-            sent_at=r["sent_at"],
+            id=pal.id,
+            product_id=pal.product_id,
+            product_title=prod.title,
+            article=prod.article,
+            channel_type=pal.channel_type,
+            alert_type=pal.alert_type,
+            old_price=float(pal.old_price) if pal.old_price is not None else None,
+            new_price=float(pal.new_price),
+            target_price=float(pal.target_price) if pal.target_price is not None else None,
+            message_text=pal.message_text,
+            delivery_status=pal.delivery_status,
+            sent_at=pal.sent_at,
         )
-        for r in rows.mappings().all()
+        for pal, prod in rows
     ]

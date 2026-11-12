@@ -8,13 +8,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redis_client import cache_get_json, cache_set_json
 from app.core.security import get_current_user, require_premium_user
-from app.db.models import Product, ProductReviewsSummary, User
+from app.db.models import PriceHistory, Product, ProductReviewsSummary, User
 from app.db.session import get_db
 from app.services.export_service import AnalyticsExportGenerator
 from app.services.llm_analyzer import ReviewAIAnalyzer
 from app.services.scraper import AntiBotMarketplaceScraper
 
-router = APIRouter(prefix="/analytics", tags=["Analytics, AI & Forecasting (UC-08, UC-09, UC-11..UC-15)"])
+router = APIRouter(prefix="/analytics", tags=["Analytics, AI & Forecasting"])
 
 
 @router.get("/{product_id}/basic")
@@ -24,11 +24,6 @@ async def get_basic_price_analytics(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """
-    UC-08: Просмотр базовой аналитики (минимальная, максимальная, средняя, медианная цена)
-    + UC-14 (индикаторы фейковой скидки).
-    Проверяет кэш в Redis; при промахе вызывает хранимую функцию PostgreSQL fn_get_product_price_analytics.
-    """
     cache_key = f"product_analytics:{product_id}:{days}"
     cached = await cache_get_json(cache_key)
     if cached:
@@ -41,7 +36,7 @@ async def get_basic_price_analytics(
     )
     row = res.mappings().first()
     if not row:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден в системе")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
 
     payload = {
         "product_id": row["product_id"],
@@ -70,9 +65,6 @@ async def get_product_price_history(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """
-    UC-09: Просмотр истории цен товара за выбранный период с кэшированием в Redis (TTL 1 час).
-    """
     cache_key = f"product_history:{product_id}:{days}"
     cached = await cache_get_json(cache_key)
     if cached:
@@ -82,29 +74,28 @@ async def get_product_price_history(
     prod_res = await db.execute(select(Product).where(Product.id == product_id))
     product = prod_res.scalar_one_or_none()
     if not product:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден в системе")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
 
-    rows = await db.execute(
-        text(
-            """
-            SELECT id, price, original_price, in_stock, recorded_at
-            FROM price_history
-            WHERE product_id = :pid
-              AND recorded_at >= NOW() - make_interval(days => :days)
-            ORDER BY recorded_at ASC
-            """
-        ),
-        {"pid": product_id, "days": days},
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    stmt = (
+        select(PriceHistory)
+        .where(
+            PriceHistory.product_id == product_id,
+            PriceHistory.recorded_at >= cutoff,
+        )
+        .order_by(PriceHistory.recorded_at.asc())
     )
+    rows = (await db.execute(stmt)).scalars().all()
+
     points = [
         {
-            "id": r["id"],
-            "price": float(r["price"]),
-            "original_price": float(r["original_price"]) if r["original_price"] is not None else None,
-            "in_stock": bool(r["in_stock"]),
-            "recorded_at": r["recorded_at"].isoformat(),
+            "id": r.id,
+            "price": float(r.price),
+            "original_price": float(r.original_price) if r.original_price is not None else None,
+            "in_stock": bool(r.in_stock),
+            "recorded_at": r.recorded_at.isoformat(),
         }
-        for r in rows.mappings().all()
+        for r in rows
     ]
 
     result = {
@@ -125,10 +116,6 @@ async def get_better_alternatives(
     current_user: User = Depends(require_premium_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """
-    UC-11 (Premium): Поиск и рекомендация более выгодных аналогов.
-    Вызывает хранимую функцию PostgreSQL fn_find_better_alternatives с расчетом Value Score.
-    """
     rows = await db.execute(
         text("SELECT * FROM fn_find_better_alternatives(:pid, :lim)"),
         {"pid": product_id, "lim": limit},
@@ -143,7 +130,7 @@ async def get_better_alternatives(
     return {
         "product_id": product_id,
         "alternatives": candidates,
-        "message": f"Найдено {len(candidates)} более выгодных предложений в категории",
+        "message": f"Найдено предложений: {len(candidates)}",
     }
 
 
@@ -154,22 +141,17 @@ async def generate_ai_reviews_summary(
     current_user: User = Depends(require_premium_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """
-    UC-12 (Premium): Генерация ИИ-выжимки по отзывам о товаре + долговечный кэш (Вопрос оптимизации №3).
-    """
     prod_res = await db.execute(select(Product).where(Product.id == product_id))
     product = prod_res.scalar_one_or_none()
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
 
-    # Исключение UC-12 п.1: У товара менее 5-10 отзывов
     if product.reviews_count < 5:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="У товара менее 5–10 отзывов: данных недостаточно для корректного ИИ-анализа.",
+            detail=f"У товара недостаточно отзывов ({product.reviews_count} шт.) для проведения ИИ-анализа (требуется минимум 5).",
         )
 
-    # Шаг 2: Проверяем наличие свежей выжимки в долговечном кэше БД
     now = datetime.now(timezone.utc)
     existing_res = await db.execute(
         select(ProductReviewsSummary).where(ProductReviewsSummary.product_id == product_id)
@@ -191,20 +173,20 @@ async def generate_ai_reviews_summary(
             "expires_at": summary.expires_at,
         }
 
-    # Шаг 3: Фоновый модуль собирает отзывы о товаре
+    imt_id = (product.specs_json or {}).get("imt_id")
     reviews = await AntiBotMarketplaceScraper.fetch_product_reviews(
         marketplace_code=product.marketplace.code,
         article=product.article,
         title=product.title,
         reviews_count=product.reviews_count,
+        imt_id=int(imt_id) if imt_id else None,
     )
     if len(reviews) < 3:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Недостаточно текстовых отзывов для проведения ИИ-анализа",
+            detail="Недостаточно текстовых отзывов на маркетплейсе для формирования отчета.",
         )
 
-    # Шаги 4-5: Передаем в LLM (GigaChat / YandexGPT / Mistral / Local NLP)
     ai_result = await ReviewAIAnalyzer.analyze_reviews(
         product_title=product.title,
         reviews=reviews,
@@ -214,7 +196,7 @@ async def generate_ai_reviews_summary(
 
     expires_at = now + timedelta(days=7)
     if summary:
-        summary.reviews_analyzed_count = ai_result["reviews_analyzed_count"]
+        summary.reviews_analyzed_count = len(reviews)
         summary.pros_list = ai_result["pros_list"]
         summary.cons_list = ai_result["cons_list"]
         summary.verdict = ai_result["verdict"]
@@ -226,7 +208,7 @@ async def generate_ai_reviews_summary(
     else:
         summary = ProductReviewsSummary(
             product_id=product_id,
-            reviews_analyzed_count=ai_result["reviews_analyzed_count"],
+            reviews_analyzed_count=len(reviews),
             pros_list=ai_result["pros_list"],
             cons_list=ai_result["cons_list"],
             verdict=ai_result["verdict"],
@@ -258,25 +240,21 @@ async def generate_ai_reviews_summary(
 @router.get("/{product_id}/forecast")
 async def get_price_forecast(
     product_id: int,
-    history_days: int = Query(default=60, ge=14, le=180),
+    history_days: int = Query(default=60, ge=14, le=365),
     forecast_days: int = Query(default=7, ge=3, le=30),
     current_user: User = Depends(require_premium_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """
-    UC-13 (Premium): Построение прогноза динамики цен на ближайшие 7 дней.
-    Вызывает хранимую функцию PostgreSQL fn_calculate_linear_forecast (линейная регрессия REGR_SLOPE + STDDEV).
-    """
     try:
         rows = await db.execute(
             text("SELECT * FROM fn_calculate_linear_forecast(:pid, :h_days, :f_days)"),
             {"pid": product_id, "h_days": history_days, "f_days": forecast_days},
         )
         points = [dict(r) for r in rows.mappings().all()]
-    except DBAPIError as exc:
+    except DBAPIError:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail=f"История цен слишком короткая для построения прогноза: {str(exc.orig)}",
+            detail="Для этого товара еще накапливается история цен (необходимо минимум 5 точек).",
         )
 
     if not points:
@@ -288,11 +266,11 @@ async def get_price_forecast(
     rec_code = points[0]["recommendation"]
     slope = float(points[0]["trend_slope_per_day"])
     if rec_code == "WAIT_FOR_DROP":
-        rec_label = "Подождать снижения цены (нисходящий тренд)"
+        rec_label = "Подождать снижения"
     elif rec_code == "BUY_NOW":
-        rec_label = "Покупать сейчас (прогнозируется рост цены)"
+        rec_label = "Покупать сейчас"
     else:
-        rec_label = "Цена стабильна (можно покупать при необходимости)"
+        rec_label = "Цена стабильна"
 
     return {
         "product_id": product_id,
@@ -321,49 +299,52 @@ async def export_product_analytics(
     current_user: User = Depends(require_premium_user),
     db: AsyncSession = Depends(get_db),
 ) -> Response:
-    """
-    UC-15 (Premium): Экспорт истории цен и аналитики в форматах CSV, JSON или PDF.
-    """
-    prod_res = await db.execute(
-        text(
-            """
-            SELECT p.*, m.code AS marketplace_code, m.name AS marketplace_name
-            FROM products p
-            JOIN marketplaces m ON m.id = p.marketplace_id
-            WHERE p.id = :pid
-            """
-        ),
-        {"pid": product_id},
-    )
-    product_row = prod_res.mappings().first()
-    if not product_row:
+    prod_res = await db.execute(select(Product).where(Product.id == product_id))
+    product = prod_res.scalar_one_or_none()
+    if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
 
-    hist_res = await db.execute(
-        text(
-            """
-            SELECT id, price, original_price, in_stock, recorded_at
-            FROM price_history
-            WHERE product_id = :pid
-              AND recorded_at >= NOW() - make_interval(days => :days)
-            ORDER BY recorded_at ASC
-            """
-        ),
-        {"pid": product_id, "days": days},
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    hist_stmt = (
+        select(PriceHistory)
+        .where(
+            PriceHistory.product_id == product_id,
+            PriceHistory.recorded_at >= cutoff,
+        )
+        .order_by(PriceHistory.recorded_at.asc())
     )
-    history = [dict(r) for r in hist_res.mappings().all()]
-    if not history:
+    hist_rows = (await db.execute(hist_stmt)).scalars().all()
+    if not hist_rows:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
-            detail="За выбранный временной интервал нет зафиксированных точек истории цен. Выберите другой период.",
+            detail="За выбранный интервал нет зафиксированных данных. Выберите другой период.",
         )
+
+    history = [
+        {
+            "id": r.id,
+            "price": float(r.price),
+            "original_price": float(r.original_price) if r.original_price is not None else None,
+            "in_stock": r.in_stock,
+            "recorded_at": r.recorded_at.isoformat(),
+        }
+        for r in hist_rows
+    ]
 
     an_res = await db.execute(
         text("SELECT * FROM fn_get_product_price_analytics(:pid, :days)"),
         {"pid": product_id, "days": days},
     )
     analytics = dict(an_res.mappings().first())
-    product_dict = dict(product_row)
+    product_dict = {
+        "id": product.id,
+        "article": product.article,
+        "title": product.title,
+        "brand": product.brand,
+        "url": product.url,
+        "marketplace_code": product.marketplace.code,
+        "marketplace_name": product.marketplace.name,
+    }
 
     filename_base = f"pulseprice_{product_dict['marketplace_code']}_{product_dict['article']}_{days}d"
 

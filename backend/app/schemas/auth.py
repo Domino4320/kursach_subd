@@ -7,7 +7,7 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 
 class RegisterRequest(BaseModel):
     email: EmailStr
-    full_name: str = Field(default="Аналитик", min_length=2, max_length=120)
+    full_name: str = Field(default="Пользователь", min_length=2, max_length=120)
     password: str = Field(..., min_length=8, max_length=128)
 
     @field_validator("password")
@@ -20,8 +20,17 @@ class RegisterRequest(BaseModel):
         return v
 
 
+class VerifyEmailRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(..., min_length=6, max_length=6)
+
+
+class ResendVerificationRequest(BaseModel):
+    email: EmailStr
+
+
 class LoginRequest(BaseModel):
-    email: EmailStr  # Валидируется на уровне схемы до обращения к БД (UC-02 исключение 2)
+    email: EmailStr
     password: str = Field(..., min_length=1, max_length=128)
 
 
@@ -41,20 +50,12 @@ class RoleOut(BaseModel):
     monthly_price: float
 
 
-class NotificationChannelOut(BaseModel):
-    id: int
-    channel_type: str
-    destination: str
-    is_verified: bool
-    is_enabled: bool
-    created_at: datetime
-
-
 class UserProfileOut(BaseModel):
     id: int
     email: str
     full_name: str
     role: RoleOut
+    is_email_verified: bool = True
     is_blocked: bool
     block_reason: Optional[str] = None
     tracked_count: int = 0
@@ -63,6 +64,14 @@ class UserProfileOut(BaseModel):
     webhook_url: Optional[str] = None
     last_active_at: datetime
     created_at: datetime
+
+
+class RegistrationPendingOut(BaseModel):
+    status: str = "verification_required"
+    email: str
+    message: str
+    verification_code_preview: Optional[str] = None
+    expires_in_seconds: int = 600
 
 
 class AuthTokenResponse(BaseModel):

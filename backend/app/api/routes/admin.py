@@ -1,19 +1,31 @@
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select, text
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redis_client import cache_delete_pattern, get_async_redis
 from app.core.security import require_admin_user
-from app.db.models import AuditLog, Product, User
+from app.db.models import (
+    AuditLog,
+    Marketplace,
+    Payment,
+    Product,
+    Role,
+    ScrapingJobsLog,
+    Subscription,
+    User,
+    UserSession,
+    UserTrackedProduct,
+)
 from app.db.session import get_db
 from app.services.scraper import AntiBotMarketplaceScraper
 from app.worker.celery_app import scrape_single_product_task
 
-router = APIRouter(prefix="/admin", tags=["Admin Panel (UC-23..UC-27)"])
+router = APIRouter(prefix="/admin", tags=["Admin Panel"])
 
 
 class UserStatusActionRequest(BaseModel):
@@ -24,18 +36,13 @@ class UserStatusActionRequest(BaseModel):
 class ManualSubscriptionChangeRequest(BaseModel):
     plan_code: str = Field(..., pattern="^(free|premium)$")
     duration_days: int = Field(default=30, ge=1, le=365)
-    reason: str = Field(default="Ручное изменение тарифа администратором (компенсация / бонус)", max_length=500)
+    reason: str = Field(default="Изменение тарифного плана администратором", max_length=500)
 
 
 class ForceReparseRequest(BaseModel):
     product_id: Optional[int] = None
     category_id: Optional[int] = None
-    simulate_price_drop_pct: float = Field(
-        default=0.0,
-        ge=0.0,
-        le=50.0,
-        description="Опционально: симулировать снижение цены на X% при перепарсинге для демонстрации алертов UC-18",
-    )
+    simulate_price_drop_pct: float = Field(default=0.0, ge=0.0, le=50.0)
 
 
 @router.get("/users")
@@ -48,55 +55,66 @@ async def admin_list_users(
     admin_user: User = Depends(require_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """
-    UC-23 (Шаги 1-2): Запрос списка пользователей с фильтрацией по роли, статусу активности и поиском по email/имени.
-    """
-    clauses = ["1=1"]
-    params: dict[str, Any] = {"limit": page_size, "offset": (page - 1) * page_size}
+    stmt = select(User).join(Role, User.role_id == Role.id)
 
     if role_code:
-        clauses.append("r.code = :role_code")
-        params["role_code"] = role_code
+        stmt = stmt.where(Role.code == role_code)
     if is_blocked is not None:
-        clauses.append("u.is_blocked = :is_blocked")
-        params["is_blocked"] = is_blocked
+        stmt = stmt.where(User.is_blocked == is_blocked)
     if search and search.strip():
-        clauses.append("(u.email ILIKE :q OR u.full_name ILIKE :q)")
-        params["q"] = f"%{search.strip()}%"
+        q = f"%{search.strip()}%"
+        stmt = stmt.where(or_(User.email.ilike(q), User.full_name.ilike(q)))
 
-    where_sql = " AND ".join(clauses)
+    count_stmt = select(func.count()).select_from(stmt.subquery())
+    total = (await db.execute(count_stmt)).scalar_one() or 0
 
-    total_res = await db.execute(
-        text(
-            f"""
-            SELECT COUNT(*) FROM users u
-            JOIN roles r ON r.id = u.role_id
-            WHERE {where_sql}
-            """
-        ),
-        params,
-    )
-    total = total_res.scalar_one() or 0
+    users = (
+        await db.execute(
+            stmt.order_by(User.id.asc()).limit(page_size).offset((page - 1) * page_size)
+        )
+    ).scalars().all()
 
-    rows = await db.execute(
-        text(
-            f"""
-            SELECT u.id, u.email, u.full_name, u.is_blocked, u.block_reason, u.blocked_at,
-                   u.last_active_at, u.created_at,
-                   r.code AS role_code, r.name AS role_name, r.max_tracked_products,
-                   (SELECT COUNT(*) FROM user_tracked_products utp WHERE utp.user_id = u.id AND utp.is_active = TRUE) AS active_tracked_count,
-                   (SELECT COUNT(*) FROM user_sessions us WHERE us.user_id = u.id AND us.is_revoked = FALSE) AS active_sessions_count
-            FROM users u
-            JOIN roles r ON r.id = u.role_id
-            WHERE {where_sql}
-            ORDER BY u.id ASC
-            LIMIT :limit OFFSET :offset
-            """
-        ),
-        params,
-    )
+    items = []
+    for u in users:
+        tracked_cnt = (
+            await db.execute(
+                select(func.count(UserTrackedProduct.id)).where(
+                    UserTrackedProduct.user_id == u.id,
+                    UserTrackedProduct.is_active.is_(True),
+                )
+            )
+        ).scalar_one() or 0
+
+        sess_cnt = (
+            await db.execute(
+                select(func.count(UserSession.id)).where(
+                    UserSession.user_id == u.id,
+                    UserSession.is_revoked.is_(False),
+                )
+            )
+        ).scalar_one() or 0
+
+        items.append(
+            {
+                "id": u.id,
+                "email": u.email,
+                "full_name": u.full_name,
+                "is_email_verified": u.is_email_verified,
+                "is_blocked": u.is_blocked,
+                "block_reason": u.block_reason,
+                "blocked_at": u.blocked_at,
+                "last_active_at": u.last_active_at,
+                "created_at": u.created_at,
+                "role_code": u.role.code,
+                "role_name": u.role.name,
+                "max_tracked_products": u.role.max_tracked_products,
+                "active_tracked_count": tracked_cnt,
+                "active_sessions_count": sess_cnt,
+            }
+        )
+
     return {
-        "items": [dict(r) for r in rows.mappings().all()],
+        "items": items,
         "total": total,
         "page": page,
         "page_size": page_size,
@@ -110,23 +128,15 @@ async def admin_change_user_status(
     admin_user: User = Depends(require_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """
-    UC-23 (Шаги 3-5 и Исключение):
-    Блокировка / разблокировка / принудительный сброс сессии пользователя.
-    При блокировке автоматически срабатывает триггер БД trg_enforce_user_block, который
-    отзывает все JWT-сессии пользователя и останавливает активный парсинг товаров,
-    которые отслеживал только этот пользователь!
-    """
     target_res = await db.execute(select(User).where(User.id == target_user_id))
     target = target_res.scalar_one_or_none()
     if not target:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Пользователь не найден")
 
-    # Исключение UC-23: Администратор пытается заблокировать самого себя или другого администратора
     if target.id == admin_user.id or target.role.code == "admin":
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Операция отклонена: нельзя заблокировать самого себя или другого администратора с равными правами",
+            detail="Нельзя заблокировать самого себя или другого администратора",
         )
 
     if payload.action == "block":
@@ -136,7 +146,7 @@ async def admin_change_user_status(
         return {
             "status": "blocked",
             "user_id": target.id,
-            "message": "Пользователь заблокирован. Триггер БД trg_enforce_user_block отозвал его JWT-сессии и остановил парсинг эксклюзивных товаров.",
+            "message": f"Пользователь {target.email} заблокирован, активные сессии отозваны.",
         }
 
     if payload.action == "unblock":
@@ -156,10 +166,10 @@ async def admin_change_user_status(
         await db.commit()
         return {"status": "unblocked", "user_id": target.id, "message": "Пользователь разблокирован."}
 
-    # revoke_sessions
     await db.execute(
-        text("UPDATE user_sessions SET is_revoked = TRUE WHERE user_id = :uid AND is_revoked = FALSE"),
-        {"uid": target.id},
+        update(UserSession)
+        .where(UserSession.user_id == target.id, UserSession.is_revoked.is_(False))
+        .values(is_revoked=True)
     )
     db.add(
         AuditLog(
@@ -168,11 +178,11 @@ async def admin_change_user_status(
             severity="WARNING",
             entity_type="user",
             entity_id=str(target.id),
-            description=f"Принудительно сброшены все активные сессии пользователя {target.email}",
+            description=f"Принудительно завершены все сессии пользователя {target.email}",
         )
     )
     await db.commit()
-    return {"status": "sessions_revoked", "user_id": target.id, "message": "Все активные сессии пользователя сброшены."}
+    return {"status": "sessions_revoked", "user_id": target.id, "message": "Активные сессии пользователя завершены."}
 
 
 @router.get("/finance")
@@ -181,50 +191,28 @@ async def admin_get_financial_analytics(
     admin_user: User = Depends(require_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """
-    UC-24 (Шаги 1-2): Просмотр финансовой аналитики и управления подписками.
-    Использует представление БД v_admin_financial_metrics.
-    """
     view_res = await db.execute(text("SELECT * FROM v_admin_financial_metrics"))
     summary = dict(view_res.mappings().first())
 
-    days_map = {
-        "day": 1,
-        "month": 30,
-        "year": 365,
-        "all": 3650,
-    }
-    days_val = days_map[period]
+    days_map = {"day": 1, "month": 30, "year": 365, "all": 3650}
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days_map[period])
 
-    payments_res = await db.execute(
-        text(
-            """
-            SELECT pay.id, pay.external_payment_id, pay.user_id, u.email AS user_email,
-                   pay.plan_code, pay.duration_days, pay.amount, pay.currency,
-                   pay.status, pay.webhook_signature_valid, pay.failure_reason,
-                   pay.created_at, pay.paid_at
-            FROM payments pay
-            JOIN users u ON u.id = pay.user_id
-            WHERE pay.created_at >= NOW() - make_interval(days => :days_val)
-            ORDER BY pay.created_at DESC
-            LIMIT 50
-            """
-        ),
-        {"days_val": days_val},
+    pay_stmt = (
+        select(Payment, User.email)
+        .join(User, Payment.user_id == User.id)
+        .where(Payment.created_at >= cutoff)
+        .order_by(Payment.created_at.desc())
+        .limit(50)
     )
+    pay_rows = (await db.execute(pay_stmt)).all()
 
-    subs_res = await db.execute(
-        text(
-            """
-            SELECT s.id, s.user_id, u.email AS user_email, s.plan_code, s.status,
-                   s.started_at, s.expires_at, s.granted_by_admin_id, s.admin_comment
-            FROM subscriptions s
-            JOIN users u ON u.id = s.user_id
-            ORDER BY s.created_at DESC
-            LIMIT 30
-            """
-        )
+    sub_stmt = (
+        select(Subscription, User.email)
+        .join(User, Subscription.user_id == User.id)
+        .order_by(Subscription.created_at.desc())
+        .limit(30)
     )
+    sub_rows = (await db.execute(sub_stmt)).all()
 
     return {
         "period": period,
@@ -238,8 +226,38 @@ async def admin_get_financial_analytics(
             "free_users_count": int(summary["free_users_count"]),
             "premium_conversion_pct": float(summary["premium_conversion_pct"] or 0.0),
         },
-        "payments": [dict(r) for r in payments_res.mappings().all()],
-        "subscriptions": [dict(r) for r in subs_res.mappings().all()],
+        "payments": [
+            {
+                "id": pay.id,
+                "external_payment_id": pay.external_payment_id,
+                "user_id": pay.user_id,
+                "user_email": email,
+                "plan_code": pay.plan_code,
+                "duration_days": pay.duration_days,
+                "amount": float(pay.amount),
+                "currency": pay.currency,
+                "status": pay.status,
+                "webhook_signature_valid": pay.webhook_signature_valid,
+                "failure_reason": pay.failure_reason,
+                "created_at": pay.created_at,
+                "paid_at": pay.paid_at,
+            }
+            for pay, email in pay_rows
+        ],
+        "subscriptions": [
+            {
+                "id": sub.id,
+                "user_id": sub.user_id,
+                "user_email": email,
+                "plan_code": sub.plan_code,
+                "status": sub.status,
+                "started_at": sub.started_at,
+                "expires_at": sub.expires_at,
+                "granted_by_admin_id": sub.granted_by_admin_id,
+                "admin_comment": sub.admin_comment,
+            }
+            for sub, email in sub_rows
+        ],
     }
 
 
@@ -250,10 +268,6 @@ async def admin_manual_change_subscription(
     admin_user: User = Depends(require_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """
-    UC-24 (Шаги 3-4): Ручное изменение тарифного плана конкретного пользователя администратором.
-    Вызывает хранимую процедуру PostgreSQL sp_admin_grant_subscription с фиксацией в audit_logs.
-    """
     await db.execute(
         text("CALL sp_admin_grant_subscription(:admin_id, :target_id, :plan_code, :days, :reason)"),
         {
@@ -270,7 +284,7 @@ async def admin_manual_change_subscription(
         "target_user_id": target_user_id,
         "new_plan": payload.plan_code,
         "duration_days": payload.duration_days,
-        "message": f"Хранимая процедура sp_admin_grant_subscription успешно перевела пользователя на тариф '{payload.plan_code}'.",
+        "message": f"Тариф пользователя успешно изменен на «{payload.plan_code.upper()}».",
     }
 
 
@@ -279,10 +293,6 @@ async def admin_scraper_health_dashboard(
     admin_user: User = Depends(require_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """
-    UC-25: Мониторинг состояния парсеров и очередей задач (Worker & Scraper Health Check).
-    Использует представления БД v_scraper_health_dashboard и v_active_products_to_scrape.
-    """
     mp_health_res = await db.execute(text("SELECT * FROM v_scraper_health_dashboard ORDER BY marketplace_id ASC"))
     mp_metrics = [dict(r) for r in mp_health_res.mappings().all()]
 
@@ -298,23 +308,15 @@ async def admin_scraper_health_dashboard(
     )
     due_row = due_res.mappings().first()
 
-    recent_jobs_res = await db.execute(
-        text(
-            """
-            SELECT sjl.id, sjl.product_id, p.article, p.title AS product_title,
-                   m.code AS marketplace_code, sjl.queue_name, sjl.http_status,
-                   sjl.response_time_ms, sjl.is_antibot_block, sjl.user_agent,
-                   sjl.error_message, sjl.created_at
-            FROM scraping_jobs_log sjl
-            JOIN marketplaces m ON m.id = sjl.marketplace_id
-            LEFT JOIN products p ON p.id = sjl.product_id
-            ORDER BY sjl.created_at DESC
-            LIMIT 30
-            """
-        )
+    jobs_stmt = (
+        select(ScrapingJobsLog, Marketplace.code, Product.article, Product.title)
+        .join(Marketplace, ScrapingJobsLog.marketplace_id == Marketplace.id)
+        .outerjoin(Product, ScrapingJobsLog.product_id == Product.id)
+        .order_by(ScrapingJobsLog.created_at.desc())
+        .limit(30)
     )
+    jobs_rows = (await db.execute(jobs_stmt)).all()
 
-    # Проверяем длину очередей Celery в Redis
     default_q_len = 0
     high_q_len = 0
     try:
@@ -341,7 +343,23 @@ async def admin_scraper_health_dashboard(
             "antibot_blocks": antibot_24h,
         },
         "marketplaces_health": mp_metrics,
-        "recent_scraping_jobs": [dict(r) for r in recent_jobs_res.mappings().all()],
+        "recent_scraping_jobs": [
+            {
+                "id": sjl.id,
+                "product_id": sjl.product_id,
+                "article": article,
+                "product_title": title,
+                "marketplace_code": mp_code,
+                "queue_name": sjl.queue_name,
+                "http_status": sjl.http_status,
+                "response_time_ms": sjl.response_time_ms,
+                "is_antibot_block": sjl.is_antibot_block,
+                "user_agent": sjl.user_agent,
+                "error_message": sjl.error_message,
+                "created_at": sjl.created_at,
+            }
+            for sjl, mp_code, article, title in jobs_rows
+        ],
     }
 
 
@@ -354,39 +372,32 @@ async def admin_get_audit_logs(
     admin_user: User = Depends(require_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict[str, Any]]:
-    """
-    UC-26: Просмотр журнала аудита и логов ошибок с фильтрацией по уровню критичности, типу события и сущности.
-    """
-    clauses = ["1=1"]
-    params: dict[str, Any] = {"limit": limit}
+    stmt = select(AuditLog, User.email).outerjoin(User, AuditLog.actor_user_id == User.id)
 
     if severity:
-        clauses.append("al.severity = :severity")
-        params["severity"] = severity
+        stmt = stmt.where(AuditLog.severity == severity)
     if event_type and event_type.strip():
-        clauses.append("al.event_type ILIKE :ev")
-        params["ev"] = f"%{event_type.strip()}%"
+        stmt = stmt.where(AuditLog.event_type.ilike(f"%{event_type.strip()}%"))
     if entity_id and entity_id.strip():
-        clauses.append("al.entity_id = :ent_id")
-        params["ent_id"] = entity_id.strip()
+        stmt = stmt.where(AuditLog.entity_id == entity_id.strip())
 
-    where_sql = " AND ".join(clauses)
-    rows = await db.execute(
-        text(
-            f"""
-            SELECT al.id, al.actor_user_id, u.email AS actor_email,
-                   al.event_type, al.severity, al.entity_type, al.entity_id,
-                   al.description, al.details_json, al.ip_address, al.created_at
-            FROM audit_logs al
-            LEFT JOIN users u ON u.id = al.actor_user_id
-            WHERE {where_sql}
-            ORDER BY al.created_at DESC
-            LIMIT :limit
-            """
-        ),
-        params,
-    )
-    return [dict(r) for r in rows.mappings().all()]
+    rows = (await db.execute(stmt.order_by(AuditLog.created_at.desc()).limit(limit))).all()
+    return [
+        {
+            "id": al.id,
+            "actor_user_id": al.actor_user_id,
+            "actor_email": email,
+            "event_type": al.event_type,
+            "severity": al.severity,
+            "entity_type": al.entity_type,
+            "entity_id": al.entity_id,
+            "description": al.description,
+            "details_json": al.details_json,
+            "ip_address": al.ip_address,
+            "created_at": al.created_at,
+        }
+        for al, email in rows
+    ]
 
 
 @router.post("/force-reparse")
@@ -395,35 +406,26 @@ async def admin_force_reparse_and_flush_cache(
     admin_user: User = Depends(require_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """
-    UC-27: Ручной запуск перепарсинга и сброс кэша.
-    1. Выбирает товар или категорию товаров.
-    2. Очищает сохраненный кэш аналитики и истории цен в Redis.
-    3. Ставит задачу в приоритетную очередь 'high_priority' И мгновенно выполняет обновление,
-       чтобы администратор сразу увидел пересчитанные данные и новую точку цены.
-    """
     query = select(Product)
     if payload.product_id:
         query = query.where(Product.id == payload.product_id)
     elif payload.category_id:
         query = query.where(Product.category_id == payload.category_id)
     else:
-        query = query.where(Product.status == "active").limit(5)
+        query = query.where(Product.status == "active").limit(10)
 
     res = await db.execute(query)
     products = res.scalars().all()
     if not products:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товары для перепарсинга не найдены")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товары для обновления не найдены")
 
     reparsed_items = []
     flushed_keys = 0
 
     for prod in products:
-        # Шаг 3: Инвалидируем кэш аналитики и цен в Redis
         flushed_keys += await cache_delete_pattern(f"product_analytics:{prod.id}:*")
         flushed_keys += await cache_delete_pattern(f"product_history:{prod.id}:*")
 
-        # Ставим задачу в приоритетную очередь Celery high_priority (Шаг 2)
         try:
             scrape_single_product_task.apply_async(
                 args=[prod.id, prod.marketplace.code, prod.article, "high_priority", payload.simulate_price_drop_pct],
@@ -432,7 +434,6 @@ async def admin_force_reparse_and_flush_cache(
         except Exception:
             pass
 
-        # И синхронно обновляем точку в БД, чтобы UI сразу получил свежий срез (Шаг 4)
         scraped = await AntiBotMarketplaceScraper.scrape_product(prod.marketplace.code, prod.article)
         new_price = scraped.current_price
         if payload.simulate_price_drop_pct > 0:
@@ -476,7 +477,7 @@ async def admin_force_reparse_and_flush_cache(
             severity="INFO",
             entity_type="catalog",
             entity_id=str(payload.product_id or payload.category_id or "batch"),
-            description=f"Выполнен принудительный перепарсинг ({len(reparsed_items)} шт.) и сброс Redis-кэша",
+            description=f"Принудительное обновление данных ({len(reparsed_items)} шт.) и очистка кэша",
             details_json={"reparsed_count": len(reparsed_items), "flushed_redis_keys": flushed_keys},
         )
     )
@@ -496,9 +497,6 @@ async def admin_run_catalog_optimization(
     admin_user: User = Depends(require_admin_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    """
-    Позволяет администратору вручную запустить хранимую процедуру оптимизации каталога sp_cleanup_inactive_catalog (UC-20).
-    """
     res = await db.execute(
         text("CALL sp_cleanup_inactive_catalog(:days, 0, 0)"),
         {"days": inactive_days},
@@ -510,65 +508,4 @@ async def admin_run_catalog_optimization(
         "inactive_days_threshold": inactive_days,
         "paused_users_count": row[0] if row else 0,
         "archived_products_count": row[1] if row else 0,
-    }
-
-
-@router.get("/db-objects-summary")
-async def admin_get_database_objects_introspection(
-    admin_user: User = Depends(require_admin_user),
-    db: AsyncSession = Depends(get_db),
-) -> dict[str, Any]:
-    """
-    Специальный эндпоинт для демонстрации на защите курсовой по СУБД:
-    возвращает живую интроспекцию системного каталога PostgreSQL (pg_tables, pg_trigger, pg_proc, pg_views).
-    """
-    tables_res = await db.execute(
-        text(
-            """
-            SELECT tablename
-            FROM pg_tables
-            WHERE schemaname = 'public'
-            ORDER BY tablename
-            """
-        )
-    )
-    triggers_res = await db.execute(
-        text(
-            """
-            SELECT tgname AS trigger_name, relname AS table_name
-            FROM pg_trigger t
-            JOIN pg_class c ON c.oid = t.tgrelid
-            JOIN pg_namespace n ON n.oid = c.relnamespace
-            WHERE n.nspname = 'public' AND NOT t.tgisinternal
-            ORDER BY tgname
-            """
-        )
-    )
-    routines_res = await db.execute(
-        text(
-            """
-            SELECT proname AS routine_name,
-                   CASE prokind WHEN 'p' THEN 'PROCEDURE' ELSE 'FUNCTION' END AS kind
-            FROM pg_proc p
-            JOIN pg_namespace n ON n.oid = p.pronamespace
-            WHERE n.nspname = 'public'
-            ORDER BY prokind, proname
-            """
-        )
-    )
-    views_res = await db.execute(
-        text(
-            """
-            SELECT viewname
-            FROM pg_views
-            WHERE schemaname = 'public'
-            ORDER BY viewname
-            """
-        )
-    )
-    return {
-        "tables": [r[0] for r in tables_res.fetchall()],
-        "triggers": [dict(r) for r in triggers_res.mappings().all()],
-        "routines": [dict(r) for r in routines_res.mappings().all()],
-        "views": [r[0] for r in views_res.fetchall()],
     }
