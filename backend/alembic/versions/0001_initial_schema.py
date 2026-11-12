@@ -28,7 +28,8 @@ def upgrade() -> None:
 
     conn = op.get_bind()
     if schema_file.exists():
-        conn.exec_driver_sql(schema_file.read_text(encoding="utf-8"))
+        raw_sql = schema_file.read_text(encoding="utf-8").replace("%", "%%")
+        conn.exec_driver_sql(raw_sql)
 
     # На случай обновления существующей базы гарантируем наличие колонок подтверждения почты
     conn.exec_driver_sql(
@@ -39,7 +40,8 @@ def upgrade() -> None:
     )
 
     if seed_file.exists():
-        conn.exec_driver_sql(seed_file.read_text(encoding="utf-8"))
+        raw_seed = seed_file.read_text(encoding="utf-8").replace("%", "%%")
+        conn.exec_driver_sql(raw_seed)
 
 
 def downgrade() -> None:

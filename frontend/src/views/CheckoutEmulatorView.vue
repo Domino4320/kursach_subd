@@ -14,7 +14,7 @@
         </div>
         <div class="text-right">
           <div class="text-xs text-slate-400">К оплате</div>
-          <div class="text-xl font-extrabold text-indigo-600 dark:text-indigo-400">{{ amount }} ₽</div>
+          <div class="text-xl font-extrabold text-indigo-600 dark:text-indigo-400">{{ sessionInfo?.amount || amount }} ₽</div>
         </div>
       </div>
 
@@ -87,12 +87,12 @@
             :disabled="processing"
             class="btn-primary w-full py-3 text-sm"
           >
-            {{ processing ? 'Обработка платежа...' : `Оплатить ${amount} ₽` }}
+            {{ processing ? 'Обработка платежа...' : `Оплатить ${sessionInfo?.amount || amount} ₽` }}
           </button>
 
           <button
             type="button"
-            @click="submitPayment('canceled')"
+            @click="submitPayment('failed')"
             :disabled="processing"
             class="btn-secondary w-full py-2.5 text-xs text-slate-500"
           >
@@ -105,7 +105,7 @@
 </template>
 
 <script setup>
-import { ref } from 'vue'
+import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import api from '../api/client'
@@ -115,8 +115,9 @@ const router = useRouter()
 const auth = useAuthStore()
 
 const paymentId = route.params.paymentId
-const amount = route.query.amount || '490.00'
+const amount = route.query.amount || '490'
 
+const sessionInfo = ref(null)
 const cardNumber = ref('2200 7004 8891 4412')
 const cardExpiry = ref('09/28')
 const cardCvv = ref('777')
@@ -124,14 +125,41 @@ const processing = ref(false)
 const resultMsg = ref('')
 const errorMsg = ref('')
 
+onMounted(async () => {
+  try {
+    const { data } = await api.get(`/payments/session/${paymentId}`)
+    sessionInfo.value = data
+  } catch (e) {
+    errorMsg.value = e.response?.data?.detail || 'Платежная сессия не найдена'
+  }
+})
+
 async function submitPayment(status) {
   processing.value = true
   errorMsg.value = ''
   try {
-    await api.post(`/payments/emulator/${paymentId}/trigger`, {
-      status,
-      tamper_signature: false,
-    })
+    if (!sessionInfo.value) {
+      const { data } = await api.get(`/payments/session/${paymentId}`)
+      sessionInfo.value = data
+    }
+    const sig =
+      status === 'succeeded'
+        ? sessionInfo.value.valid_signature_succeeded
+        : sessionInfo.value.valid_signature_failed
+
+    await api.post(
+      '/payments/webhook',
+      {
+        external_payment_id: paymentId,
+        event_status: status,
+        card_pan_masked: cardNumber.value,
+      },
+      {
+        headers: {
+          'X-Webhook-Signature': sig,
+        },
+      }
+    )
     await auth.fetchMe()
     if (status === 'succeeded') {
       resultMsg.value = 'Оплата прошла успешно! Тариф PRO активирован.'
