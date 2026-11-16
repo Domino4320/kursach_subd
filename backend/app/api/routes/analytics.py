@@ -1,6 +1,8 @@
 from datetime import datetime, timedelta, timezone
+import re
 from typing import Any
 
+import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import select, text
 from sqlalchemy.exc import DBAPIError
@@ -116,6 +118,87 @@ async def get_product_price_history(
     return result
 
 
+async def _search_wb_alternatives(
+    title: str,
+    current_price: float,
+    exclude_article: str,
+    limit: int = 5,
+) -> list[dict[str, Any]]:
+    words = [w for w in re.findall(r"[а-яА-ЯёЁa-zA-Z0-9]+", title or "") if len(w) > 2]
+    query = " ".join(words[:4])
+    if not query:
+        return []
+
+    url = "https://search.wb.ru/exactmatch/ru/common/v7/search"
+    params = {
+        "appType": 1,
+        "curr": "rub",
+        "dest": -1257786,
+        "query": query,
+        "resultset": "catalog",
+        "sort": "popular",
+        "spp": 30,
+    }
+    try:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
+            "Accept": "*/*",
+            "Accept-Language": "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7",
+            "Origin": "https://www.wildberries.ru",
+            "Referer": "https://www.wildberries.ru/",
+        }
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(url, params=params, headers=headers)
+            if resp.status_code != 200:
+                return []
+            products = resp.json().get("data", {}).get("products", [])
+    except Exception:
+        return []
+
+    results: list[dict[str, Any]] = []
+    for item in products:
+        art = str(item.get("id", ""))
+        if not art or art == str(exclude_article):
+            continue
+        sizes = item.get("sizes") or []
+        price_u = None
+        if sizes and isinstance(sizes[0], dict):
+            price_info = sizes[0].get("price") or {}
+            price_u = price_info.get("product") or price_info.get("basic")
+        if not price_u:
+            price_u = item.get("salePriceU") or item.get("priceU")
+        if not price_u:
+            continue
+        alt_price = round(float(price_u) / 100.0, 2)
+        if alt_price <= 0 or (current_price > 0 and alt_price >= current_price):
+            continue
+
+        rating = float(item.get("reviewRating") or item.get("rating") or 0)
+        reviews = int(item.get("feedbacks") or 0)
+        saving = round(current_price - alt_price, 2) if current_price > 0 else 0.0
+        saving_pct = (saving / current_price * 100.0) if current_price > 0 else 0.0
+        benefit_index = round(saving_pct * (0.6 + 0.4 * (rating / 5.0)), 1)
+
+        results.append(
+            {
+                "product_id": None,
+                "article": art,
+                "marketplace_code": "wb",
+                "title": item.get("name") or f"Товар #{art}",
+                "brand": item.get("brand") or "",
+                "current_price": alt_price,
+                "price_saving_rub": saving,
+                "rating": rating,
+                "reviews_count": reviews,
+                "benefit_index": benefit_index,
+                "url": f"https://www.wildberries.ru/catalog/{art}/detail.aspx",
+            }
+        )
+
+    results.sort(key=lambda x: x["benefit_index"], reverse=True)
+    return results[:limit]
+
+
 @router.get("/{product_id}/alternatives")
 async def get_better_alternatives(
     product_id: int,
@@ -123,16 +206,48 @@ async def get_better_alternatives(
     current_user: User = Depends(require_premium_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
+    prod_res = await db.execute(select(Product).where(Product.id == product_id))
+    product = prod_res.scalar_one_or_none()
+    if not product:
+        raise HTTPException(status_code=404, detail="Товар не найден")
+
     rows = await db.execute(
         text("SELECT * FROM fn_find_better_alternatives(:pid, :lim)"),
-        {"pid": product_id, "lim": limit},
+        {"pid": product_id, "lim": limit * 3},
     )
-    candidates = [dict(r) for r in rows.mappings().all()]
+    raw_candidates = [dict(r) for r in rows.mappings().all()]
+
+    # Фильтруем локальных кандидатов по пересечению ключевых слов (чтобы к шапке не предлагались кроссовки)
+    title_stems = {w[:4].lower() for w in re.findall(r"[а-яА-ЯёЁa-zA-Z0-9]+", product.title or "") if len(w) > 2}
+    candidates: list[dict[str, Any]] = []
+    cur_price = float(product.current_price or 0)
+    for c in raw_candidates:
+        c_stems = {w[:4].lower() for w in re.findall(r"[а-яА-ЯёЁa-zA-Z0-9]+", c.get("title") or "") if len(w) > 2}
+        if title_stems and not (title_stems & c_stems):
+            continue
+        saving = float(c.get("price_saving_rub") or 0)
+        rating = float(c.get("rating") or 0)
+        saving_pct = (saving / cur_price * 100.0) if cur_price > 0 else 0.0
+        c["benefit_index"] = round(saving_pct * (0.6 + 0.4 * (rating / 5.0)), 1)
+        candidates.append(c)
+        if len(candidates) >= limit:
+            break
+
+    # Если в локальной БД мало аналогов — ищем реально на маркетплейсе по ключевым словам
+    if len(candidates) < limit:
+        live_alts = await _search_wb_alternatives(
+            title=product.title,
+            current_price=cur_price,
+            exclude_article=product.article,
+            limit=limit - len(candidates),
+        )
+        candidates.extend(live_alts)
+
     if not candidates:
         return {
             "product_id": product_id,
             "alternatives": [],
-            "message": "Аналогов с лучшим соотношением цена/качество не найдено",
+            "message": "Выгодных аналогов на маркетплейсе не найдено",
         }
     return {
         "product_id": product_id,

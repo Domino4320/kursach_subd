@@ -121,7 +121,12 @@ async def add_product_to_tracking(
 
     if not product:
         try:
-            scraped = await AntiBotMarketplaceScraper.scrape_product(mp_code, article)
+            scraped = await AntiBotMarketplaceScraper.scrape_product(
+                mp_code,
+                article,
+                source_url=payload.url,
+                hint_price=payload.target_price,
+            )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
 

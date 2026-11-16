@@ -2,7 +2,40 @@ import csv
 from datetime import datetime
 import io
 import json
+import os
 from typing import Any
+
+from fpdf import FPDF
+
+
+def _format_ru_dt(val: Any) -> str:
+    if not val:
+        return "—"
+    if isinstance(val, datetime):
+        return val.strftime("%d.%m.%Y %H:%M")
+    try:
+        s = str(val).replace("Z", "+00:00")
+        dt = datetime.fromisoformat(s)
+        return dt.strftime("%d.%m.%Y %H:%M")
+    except Exception:
+        return str(val)[:16]
+
+
+def _find_cyrillic_font() -> tuple[str | None, str | None]:
+    candidates = [
+        (
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
+            "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
+        ),
+        (
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Regular.ttf",
+            "/usr/share/fonts/truetype/liberation/LiberationSans-Bold.ttf",
+        ),
+    ]
+    for reg, bold in candidates:
+        if os.path.exists(reg):
+            return reg, bold if os.path.exists(bold) else reg
+    return None, None
 
 
 class AnalyticsExportGenerator:
@@ -26,12 +59,12 @@ class AnalyticsExportGenerator:
         writer.writerow(["Медианная цена (RUB)", analytics.get("median_price")])
         writer.writerow(["Детекция фейковой скидки", "ДА (Завышена)" if analytics.get("is_fake_discount") else "НЕТ (Честная цена)"])
         writer.writerow([])
-        writer.writerow(["Дата и время (UTC)", "Фактическая цена (RUB)", "Зачеркнутая цена (RUB)", "В наличии"])
+        writer.writerow(["Дата и время", "Фактическая цена (RUB)", "Зачеркнутая цена (RUB)", "В наличии"])
 
         for pt in history:
             writer.writerow(
                 [
-                    pt.get("recorded_at"),
+                    _format_ru_dt(pt.get("recorded_at")),
                     pt.get("price"),
                     pt.get("original_price") or "",
                     "Да" if pt.get("in_stock") else "Нет",
@@ -43,8 +76,8 @@ class AnalyticsExportGenerator:
     @staticmethod
     def generate_json(product: dict[str, Any], analytics: dict[str, Any], history: list[dict[str, Any]]) -> bytes:
         payload = {
-            "generated_at": datetime.utcnow().isoformat() + "Z",
-            "system": "PulsePrice Marketplace Analytics Terminal",
+            "generated_at": datetime.utcnow().strftime("%d.%m.%Y %H:%M"),
+            "system": "PulsePrice — Аналитика маркетплейсов",
             "product": {
                 "id": product.get("id"),
                 "article": product.get("article"),
@@ -61,61 +94,108 @@ class AnalyticsExportGenerator:
     @staticmethod
     def generate_pdf(product: dict[str, Any], analytics: dict[str, Any], history: list[dict[str, Any]]) -> bytes:
         """
-        Формирует валидный одностраничный PDF-отчет (стандарт PDF 1.4) в памяти без внешних системных зависимостей.
+        Формирует оформленный PDF-отчет на русском языке с таблицами и цветовой палитрой PulsePrice.
         """
-        lines = [
-            "PULSEPRICE ANALYTICS TERMINAL - PRICE REPORT",
-            "------------------------------------------------------------",
-            f"Product ID: {product.get('id')} | Article: {product.get('article')} ({product.get('marketplace_code', '').upper()})",
-            f"Brand: {product.get('brand') or 'N/A'}",
-            f"Period: {analytics.get('period_days')} days | Data points: {analytics.get('data_points_count')}",
-            "------------------------------------------------------------",
-            f"Current Price:  {analytics.get('current_price')} RUB",
-            f"Minimum Price:  {analytics.get('min_price')} RUB",
-            f"Maximum Price:  {analytics.get('max_price')} RUB",
-            f"Average Price:  {analytics.get('avg_price')} RUB",
-            f"Median Price:   {analytics.get('median_price')} RUB",
-            f"Fake Discount:  {'DETECTED (WARNING)' if analytics.get('is_fake_discount') else 'CLEAN (FAIR PRICE)'}",
-            "------------------------------------------------------------",
-            "RECENT PRICE HISTORY SNAPSHOTS:",
+        pdf = FPDF(orientation="P", unit="mm", format="A4")
+        pdf.set_auto_page_break(auto=True, margin=15)
+        pdf.add_page()
+
+        reg_font, bold_font = _find_cyrillic_font()
+        if reg_font:
+            pdf.add_font("DejaVu", "", reg_font)
+            pdf.add_font("DejaVu", "B", bold_font or reg_font)
+            font_family = "DejaVu"
+        else:
+            font_family = "Helvetica"
+
+        # Шапка отчета (графит + золото)
+        pdf.set_fill_color(20, 25, 32)
+        pdf.rect(0, 0, 210, 32, style="F")
+        pdf.set_fill_color(229, 185, 76)
+        pdf.rect(0, 32, 210, 1.5, style="F")
+
+        pdf.set_xy(15, 9)
+        pdf.set_font(font_family, "B", 16)
+        pdf.set_text_color(229, 185, 76)
+        pdf.cell(0, 8, "PULSEPRICE", ln=True)
+
+        pdf.set_x(15)
+        pdf.set_font(font_family, "", 10)
+        pdf.set_text_color(220, 224, 230)
+        pdf.cell(0, 6, f"Аналитический отчет по товару  •  Сформирован: {datetime.now().strftime('%d.%m.%Y %H:%M')}", ln=True)
+
+        # Информация о товаре
+        pdf.set_y(42)
+        pdf.set_text_color(21, 25, 34)
+        pdf.set_font(font_family, "B", 13)
+        title = str(product.get("title") or "Товар")
+        pdf.multi_cell(0, 6.5, title)
+        pdf.ln(2)
+
+        pdf.set_font(font_family, "", 9.5)
+        pdf.set_text_color(90, 98, 112)
+        mp_name = product.get("marketplace_name") or product.get("marketplace_code", "").upper()
+        brand = product.get("brand") or "Не указан"
+        pdf.cell(0, 5.5, f"Маркетплейс: {mp_name}   |   Артикул: #{product.get('article')}   |   Бренд: {brand}", ln=True)
+        pdf.cell(0, 5.5, f"Период анализа: {analytics.get('period_days')} дн.   |   Точек данных: {analytics.get('data_points_count')}", ln=True)
+        pdf.ln(5)
+
+        # Сводная таблица показателей
+        pdf.set_font(font_family, "B", 11)
+        pdf.set_text_color(21, 25, 34)
+        pdf.cell(0, 7, "Сводные ценовые показатели", ln=True)
+        pdf.ln(1)
+
+        is_fake = bool(analytics.get("is_fake_discount"))
+        summary_rows = [
+            ("Текущая цена", f"{analytics.get('current_price')} ₽"),
+            ("Минимальная цена за период", f"{analytics.get('min_price')} ₽"),
+            ("Максимальная цена за период", f"{analytics.get('max_price')} ₽"),
+            ("Средняя цена", f"{analytics.get('avg_price')} ₽"),
+            ("Медианная цена", f"{analytics.get('median_price')} ₽"),
+            ("Детекция фейковой скидки", "ОБНАРУЖЕНА (цена завышена)" if is_fake else "НЕТ (честная цена)"),
         ]
-        for pt in history[-15:]:
-            rec = str(pt.get("recorded_at"))[:19]
-            lines.append(f"  {rec}  ->  {pt.get('price')} RUB  (Orig: {pt.get('original_price') or '-'} RUB)")
 
-        # Экранируем скобки для PDF-потока
-        content_ops = ["BT", "/F1 10 Tf", "50 770 Td", "14 TL"]
-        for line in lines:
-            safe_ascii = line.encode("ascii", errors="replace").decode("ascii")
-            safe_ascii = safe_ascii.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
-            content_ops.append(f"({safe_ascii}) Tj T*")
-        content_ops.append("ET")
-        stream_data = "\n".join(content_ops).encode("ascii")
+        for idx, (label, val) in enumerate(summary_rows):
+            fill = idx % 2 == 0
+            pdf.set_fill_color(242, 244, 247) if fill else pdf.set_fill_color(255, 255, 255)
+            pdf.set_draw_color(213, 217, 224)
+            pdf.set_font(font_family, "", 9.5)
+            pdf.set_text_color(60, 68, 82)
+            pdf.cell(95, 7.5, f"  {label}", border=1, fill=True)
+            pdf.set_font(font_family, "B", 9.5)
+            pdf.set_text_color(180, 40, 40) if (idx == 5 and is_fake) else pdf.set_text_color(21, 25, 34)
+            pdf.cell(85, 7.5, f"  {val}", border=1, fill=True, ln=True)
 
-        objs: list[bytes] = []
-        objs.append(b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n")
-        objs.append(b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n")
-        objs.append(
-            b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >> endobj\n"
-        )
-        objs.append(b"4 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Courier >> endobj\n")
-        objs.append(
-            f"5 0 obj << /Length {len(stream_data)} >> stream\n".encode("ascii")
-            + stream_data
-            + b"\nendstream endobj\n"
-        )
+        pdf.ln(7)
 
-        pdf = bytearray(b"%PDF-1.4\n")
-        offsets: list[int] = []
-        for obj in objs:
-            offsets.append(len(pdf))
-            pdf.extend(obj)
+        # Таблица истории цен
+        pdf.set_font(font_family, "B", 11)
+        pdf.set_text_color(21, 25, 34)
+        pdf.cell(0, 7, "История изменения цены (последние 25 записей)", ln=True)
+        pdf.ln(1)
 
-        xref_pos = len(pdf)
-        pdf.extend(f"xref\n0 {len(objs) + 1}\n0000000000 65535 f \n".encode("ascii"))
-        for off in offsets:
-            pdf.extend(f"{off:010d} 00000 n \n".encode("ascii"))
-        pdf.extend(
-            f"trailer << /Size {len(objs) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("ascii")
-        )
-        return bytes(pdf)
+        pdf.set_fill_color(20, 25, 32)
+        pdf.set_text_color(229, 185, 76)
+        pdf.set_font(font_family, "B", 9)
+        pdf.cell(55, 7.5, "  Дата и время", border=1, fill=True)
+        pdf.cell(45, 7.5, "  Цена", border=1, fill=True)
+        pdf.cell(45, 7.5, "  Без скидки", border=1, fill=True)
+        pdf.cell(35, 7.5, "  Наличие", border=1, fill=True, ln=True)
+
+        pdf.set_font(font_family, "", 9)
+        for idx, pt in enumerate(history[-25:]):
+            fill = idx % 2 == 0
+            pdf.set_fill_color(246, 247, 249) if fill else pdf.set_fill_color(255, 255, 255)
+            pdf.set_text_color(21, 25, 34)
+            rec = _format_ru_dt(pt.get("recorded_at"))
+            price_str = f"{pt.get('price')} ₽"
+            orig_str = f"{pt.get('original_price')} ₽" if pt.get("original_price") else "—"
+            stock_str = "В наличии" if pt.get("in_stock") else "Нет"
+
+            pdf.cell(55, 7, f"  {rec}", border=1, fill=True)
+            pdf.cell(45, 7, f"  {price_str}", border=1, fill=True)
+            pdf.cell(45, 7, f"  {orig_str}", border=1, fill=True)
+            pdf.cell(35, 7, f"  {stock_str}", border=1, fill=True, ln=True)
+
+        return bytes(pdf.output())
