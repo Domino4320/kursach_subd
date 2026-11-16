@@ -31,3 +31,8 @@ tmp/
 .idea/
 *.swp
 .DS_Store
+
+# Local scratch & reference files
+accounts.txt
+refrence.jpg
+
