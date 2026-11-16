@@ -434,7 +434,12 @@ async def admin_force_reparse_and_flush_cache(
         except Exception:
             pass
 
-        scraped = await AntiBotMarketplaceScraper.scrape_product(prod.marketplace.code, prod.article)
+        scraped = await AntiBotMarketplaceScraper.scrape_product(
+            prod.marketplace.code,
+            prod.article,
+            source_url=prod.url,
+            fallback_title=prod.title,
+        )
         new_price = scraped.current_price
         if payload.simulate_price_drop_pct > 0:
             new_price = Decimal(

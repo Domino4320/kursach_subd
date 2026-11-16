@@ -148,7 +148,7 @@
 
 <script setup>
 import { useCurrency } from '../composables/useCurrency'
-const { formatPrice: formatRub } = useCurrency()
+const { currency, CURRENCIES, formatPrice: formatRub } = useCurrency()
 import { computed, ref } from 'vue'
 
 const props = defineProps({
@@ -269,7 +269,9 @@ const yTicks = computed(() => {
 
 
 const formatShortRub = (v) => {
-  if (v >= 1000) return `${(v / 1000).toFixed(1)}k ₽`
-  return `${Math.round(v)} ₽`
+  const cfg = CURRENCIES[currency.value] || CURRENCIES.RUB
+  const converted = Number(v) * cfg.rate
+  if (converted >= 1000) return `${(converted / 1000).toFixed(1)}k ${cfg.symbol}`
+  return `${cfg.code === 'RUB' ? Math.round(converted) : converted.toFixed(1)} ${cfg.symbol}`
 }
 </script>

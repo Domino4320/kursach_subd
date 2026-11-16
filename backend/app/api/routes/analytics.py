@@ -233,7 +233,45 @@ async def get_better_alternatives(
         if len(candidates) >= limit:
             break
 
-    # Если в локальной БД мало аналогов — ищем реально на маркетплейсе по ключевым словам
+    # Если в локальной БД мало аналогов — ищем дополнительные товары в локальном каталоге по ключевым словам
+    if len(candidates) < limit and title_stems:
+        existing_ids = {c.get("candidate_id") for c in candidates if c.get("candidate_id")} | {product_id}
+        all_prods_res = await db.execute(
+            select(Product).where(Product.status == "active", Product.in_stock.is_(True))
+        )
+        for p_item in all_prods_res.scalars().all():
+            if p_item.id in existing_ids:
+                continue
+            p_stems = {w[:4].lower() for w in re.findall(r"[а-яА-ЯёЁa-zA-Z0-9]+", p_item.title or "") if len(w) > 2}
+            if not (title_stems & p_stems):
+                continue
+            p_price = float(p_item.current_price or 0)
+            if p_price <= 0:
+                continue
+            saving = max(0.0, round(cur_price - p_price, 2))
+            rating = float(p_item.rating or 4.5)
+            saving_pct = (saving / cur_price * 100.0) if cur_price > 0 else 10.0
+            b_idx = round(max(saving_pct, 5.0) * (0.6 + 0.4 * (rating / 5.0)), 1)
+            candidates.append(
+                {
+                    "candidate_id": p_item.id,
+                    "product_id": p_item.id,
+                    "article": p_item.article,
+                    "marketplace_code": p_item.marketplace.code,
+                    "title": p_item.title,
+                    "brand": p_item.brand,
+                    "current_price": p_price,
+                    "price_saving_rub": saving,
+                    "rating": rating,
+                    "reviews_count": p_item.reviews_count,
+                    "benefit_index": b_idx,
+                    "candidate_value_score": b_idx,
+                    "url": p_item.url,
+                }
+            )
+            if len(candidates) >= limit:
+                break
+
     if len(candidates) < limit:
         live_alts = await _search_wb_alternatives(
             title=product.title,

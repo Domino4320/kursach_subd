@@ -35,10 +35,10 @@
       <div class="saas-card p-5">
         <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Общая выручка</div>
         <div class="mt-2 text-2xl font-bold text-slate-900 dark:text-white">
-          {{ Number(finance.summary.total_revenue_rub || 0).toLocaleString('ru-RU') }} ₽
+          {{ formatRub(finance.summary.total_revenue_rub || 0) }}
         </div>
         <div class="mt-1 text-xs text-emerald-600 dark:text-emerald-400">
-          За 30 дней: +{{ Number(finance.summary.revenue_30d_rub || 0).toLocaleString('ru-RU') }} ₽
+          За 30 дней: +{{ formatRub(finance.summary.revenue_30d_rub || 0) }}
         </div>
       </div>
 
@@ -260,7 +260,7 @@
               <td class="py-3 px-4 font-medium text-slate-900 dark:text-white max-w-xs truncate">{{ p.title }}</td>
               <td class="py-3 px-4 font-mono text-xs text-slate-500">{{ p.article }}</td>
               <td class="py-3 px-4 font-bold text-slate-900 dark:text-white">
-                {{ p.current_price ? `${Number(p.current_price).toLocaleString('ru-RU')} ₽` : '—' }}
+                {{ p.current_price ? formatRub(p.current_price) : '—' }}
               </td>
               <td class="py-3 px-4 text-xs text-slate-500">{{ formatDate(p.last_parsed_at) }}</td>
               <td class="py-3 px-4 text-right">
@@ -312,6 +312,9 @@
 <script setup>
 import { ref, computed, onMounted } from 'vue'
 import api from '../api/client'
+import { useCurrency } from '../composables/useCurrency'
+
+const { formatPrice: formatRub } = useCurrency()
 
 const tabs = [
   { id: 'users', label: 'Пользователи' },
@@ -411,7 +414,7 @@ async function rescrapeProduct(productId) {
     })
     const first = data.reparsed_products?.[0]
     msg.value = first
-      ? `Товар «${first.title}» обновлен: актуальная цена ${first.new_price} ₽`
+      ? `Товар «${first.title}» обновлен: актуальная цена ${formatRub(first.new_price)}`
       : 'Данные товара обновлены'
     await loadAll()
   } catch (e) {

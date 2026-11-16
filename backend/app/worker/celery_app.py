@@ -110,14 +110,9 @@ def scrape_single_product_task(
     Вызывает хранимую процедуру sp_record_scraped_snapshot и при снижении цены или
     появлении в наличии ставит дочернюю задачу check_and_send_alerts_task.
     """
-    try:
-        scraped = asyncio.run(AntiBotMarketplaceScraper.scrape_product(marketplace_code, article))
-    except Exception as exc:
-        raise self.retry(exc=exc, countdown=2 ** self.request.retries)
-
     with SyncSessionLocal() as db:
         old_row = db.execute(
-            text("SELECT current_price, in_stock FROM products WHERE id = :pid"),
+            text("SELECT current_price, in_stock, url, title FROM products WHERE id = :pid"),
             {"pid": product_id},
         ).fetchone()
         if not old_row:
@@ -125,7 +120,22 @@ def scrape_single_product_task(
 
         old_price = Decimal(str(old_row[0]))
         old_in_stock = bool(old_row[1])
+        saved_url = str(old_row[2]) if old_row[2] else None
+        saved_title = str(old_row[3]) if old_row[3] else None
 
+    try:
+        scraped = asyncio.run(
+            AntiBotMarketplaceScraper.scrape_product(
+                marketplace_code,
+                article,
+                source_url=saved_url,
+                fallback_title=saved_title,
+            )
+        )
+    except Exception as exc:
+        raise self.retry(exc=exc, countdown=2 ** self.request.retries)
+
+    with SyncSessionLocal() as db:
         new_price = scraped.current_price
         if force_price_drop_pct > 0:
             new_price = Decimal(str(round(float(old_price) * (1.0 - force_price_drop_pct / 100.0), -1)))

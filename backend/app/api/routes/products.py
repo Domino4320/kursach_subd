@@ -130,6 +130,13 @@ async def add_product_to_tracking(
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
 
+        if scraped.is_antibot_block or scraped.http_status in (403, 429, 503):
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=scraped.error_message
+                or f"Сервер маркетплейса {marketplace.name} временно ограничил доступ. Попробуйте позже.",
+            )
+
         if scraped.http_status == 404 or not scraped.title:
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
@@ -159,7 +166,7 @@ async def add_product_to_tracking(
             article=article,
             title=scraped.title,
             brand=scraped.brand,
-            url=canonical_url,
+            url=scraped.url or canonical_url,
             image_url=scraped.image_url,
             current_price=scraped.current_price,
             original_price=scraped.original_price,

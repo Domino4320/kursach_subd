@@ -2,9 +2,9 @@ import { ref } from 'vue'
 
 export const CURRENCIES = {
   RUB: { code: 'RUB', symbol: '₽', rate: 1, label: '₽ RUB' },
-  BYN: { code: 'BYN', symbol: 'Br', rate: 0.033, label: 'Br BYN' },
-  USD: { code: 'USD', symbol: '$', rate: 0.0103, label: '$ USD' },
-  EUR: { code: 'EUR', symbol: '€', rate: 0.0095, label: '€ EUR' },
+  BYN: { code: 'BYN', symbol: 'Br', rate: 0.0365, label: 'Br BYN' },
+  USD: { code: 'USD', symbol: '$', rate: 0.0121, label: '$ USD' },
+  EUR: { code: 'EUR', symbol: '€', rate: 0.0110, label: '€ EUR' },
 }
 
 const saved = typeof window !== 'undefined' ? localStorage.getItem('pp_currency') : null

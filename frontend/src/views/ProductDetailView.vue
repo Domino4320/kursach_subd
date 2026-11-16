@@ -175,7 +175,7 @@
               </div>
             </div>
             <div class="text-xs text-slate-600 dark:text-slate-300">
-              Среднесуточный тренд: <strong>{{ forecast.trend_slope_per_day_rub > 0 ? '+' : '' }}{{ forecast.trend_slope_per_day_rub }} ₽/день</strong>
+              Среднесуточный тренд: <strong>{{ forecast.trend_slope_per_day_rub > 0 ? '+' : '' }}{{ formatRub(forecast.trend_slope_per_day_rub) }}/день</strong>
             </div>
           </div>
 
@@ -284,7 +284,7 @@
         <div v-else class="grid grid-cols-1 md:grid-cols-2 gap-4">
           <div
             v-for="cand in alternatives"
-            :key="cand.candidate_id"
+            :key="cand.candidate_id || cand.article"
             class="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4"
           >
             <div class="min-w-0 flex-1">
@@ -294,13 +294,24 @@
                 <span>• ★ {{ cand.rating }} ({{ cand.reviews_count }})</span>
               </div>
               <router-link
-                :to="`/app/product/${cand.candidate_id}`"
+                v-if="cand.candidate_id || cand.product_id"
+                :to="`/app/product/${cand.candidate_id || cand.product_id}`"
                 class="font-semibold text-sm text-slate-900 dark:text-white hover:text-indigo-600 block truncate"
               >
                 {{ cand.title }}
               </router-link>
+              <a
+                v-else
+                :href="cand.url"
+                target="_blank"
+                rel="noopener"
+                class="font-semibold text-sm text-slate-900 dark:text-white hover:text-indigo-600 block truncate"
+              >
+                {{ cand.title }} ↗
+              </a>
               <div class="text-xs text-emerald-600 dark:text-emerald-400 font-medium mt-1">
-                Индекс выгоды: {{ cand.candidate_value_score }} (исходный: {{ cand.source_value_score }})
+                Индекс выгоды: {{ cand.candidate_value_score ?? cand.benefit_index }}
+                <span v-if="cand.source_value_score"> (исходный: {{ cand.source_value_score }})</span>
               </div>
             </div>
 
