@@ -1,36 +1,43 @@
 <template>
   <div class="w-full">
     <div class="flex flex-wrap items-center justify-between gap-3 mb-3 text-xs text-slate-600 dark:text-slate-400">
-      <div class="flex flex-wrap items-center gap-4">
-        <span class="inline-flex items-center gap-1.5">
-          <span class="w-3 h-0.5 bg-indigo-600 dark:bg-indigo-400 inline-block rounded"></span> Динамика цены
+      <div class="flex flex-wrap items-center gap-3">
+        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#C59626]/10 dark:bg-[#E5B94C]/10 border border-[#C59626]/25 dark:border-[#E5B94C]/25 text-[#9A7214] dark:text-[#E5B94C] font-medium">
+          <span class="w-2 h-2 rounded-full bg-[#C59626] dark:bg-[#E5B94C] inline-block"></span> Динамика цены
         </span>
-        <span v-if="medianPrice" class="inline-flex items-center gap-1.5">
-          <span class="w-3 h-0.5 border-b border-dashed border-slate-400 inline-block"></span> Медианная цена ({{ formatRub(medianPrice) }})
+        <span v-if="medianPrice" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-slate-200/70 dark:bg-slate-800/70">
+          <span class="w-3 h-0.5 border-b border-dashed border-slate-400 inline-block"></span> Медиана ({{ formatRub(medianPrice) }})
         </span>
-        <span v-if="targetPrice" class="inline-flex items-center gap-1.5 text-emerald-600 dark:text-emerald-400">
-          <span class="w-3 h-0.5 border-b border-dashed border-emerald-500 inline-block"></span> Целевая цена ({{ formatRub(targetPrice) }})
+        <span v-if="targetPrice" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-700 dark:text-emerald-400">
+          <span class="w-2 h-2 rounded-full bg-emerald-500 inline-block"></span> Цель ({{ formatRub(targetPrice) }})
         </span>
-        <span v-if="forecastPoints && forecastPoints.length" class="inline-flex items-center gap-1.5 text-amber-600 dark:text-amber-400">
+        <span v-if="forecastPoints && forecastPoints.length" class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-amber-500/10 text-amber-700 dark:text-amber-300">
           <span class="w-3 h-0.5 bg-amber-500 inline-block rounded"></span> Прогноз (7 дней)
         </span>
       </div>
     </div>
 
-    <div class="relative w-full h-72 bg-slate-50/70 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800 rounded-xl p-4 select-none">
+    <div class="relative w-full h-72 bg-[#ECEEF2]/80 dark:bg-[#0F1318] border border-[#D5D9E0] dark:border-[#232A34] rounded-2xl p-4 select-none">
       <svg
         v-if="allCount > 1"
         :viewBox="`0 0 ${width} ${height}`"
         class="w-full h-full overflow-visible"
       >
+        <defs>
+          <linearGradient id="goldAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#E5B94C" stop-opacity="0.38" />
+            <stop offset="100%" stop-color="#E5B94C" stop-opacity="0.0" />
+          </linearGradient>
+        </defs>
         <g v-for="(tick, idx) in yTicks" :key="'grid-' + idx">
           <line
             :x1="padLeft"
             :x2="width - padRight"
             :y1="tick.y"
             :y2="tick.y"
-            class="stroke-slate-200 dark:stroke-slate-800"
+            class="stroke-[#D5D9E0] dark:stroke-[#1E242D]"
             stroke-width="1"
+            stroke-dasharray="3 3"
           />
           <text
             :x="padLeft - 10"
@@ -75,15 +82,17 @@
         <polygon
           v-if="historyAreaPolygon"
           :points="historyAreaPolygon"
-          fill="rgba(79, 70, 229, 0.08)"
+          fill="url(#goldAreaGrad)"
         />
 
         <polyline
           :points="historyPolyline"
           fill="none"
-          stroke="#4F46E5"
-          stroke-width="2.4"
+          stroke="#E5B94C"
+          stroke-width="2.8"
           stroke-linejoin="round"
+          stroke-linecap="round"
+          style="filter: drop-shadow(0 0 6px rgba(229, 185, 76, 0.45));"
         />
 
         <polyline
@@ -138,6 +147,8 @@
 </template>
 
 <script setup>
+import { useCurrency } from '../composables/useCurrency'
+const { formatPrice: formatRub } = useCurrency()
 import { computed, ref } from 'vue'
 
 const props = defineProps({
@@ -193,7 +204,7 @@ const plottedHistory = computed(() =>
     x: toX(idx),
     y: toY(Number(p.price)),
     price: Number(p.price),
-    label: `Дата: ${String(p.recorded_at).slice(0, 10)}`,
+    label: `Дата: ${new Date(p.recorded_at).toLocaleDateString('ru-RU')}`,
   }))
 )
 
@@ -256,8 +267,6 @@ const yTicks = computed(() => {
   return arr
 })
 
-const formatRub = (v) =>
-  new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 }).format(v || 0)
 
 const formatShortRub = (v) => {
   if (v >= 1000) return `${(v / 1000).toFixed(1)}k ₽`

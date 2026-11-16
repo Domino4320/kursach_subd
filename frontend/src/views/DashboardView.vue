@@ -1,43 +1,86 @@
 <template>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
-    <!-- Верхние сводные карточки -->
+    <!-- Верхние сводные карточки (Bento-сетка в стиле референса) -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-      <div class="saas-card p-5">
-        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Отслеживается товаров</div>
+      <div class="saas-card p-5 flex flex-col justify-between relative overflow-hidden">
+        <div class="flex items-center justify-between">
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Мониторинг</span>
+          <span class="text-xs font-semibold text-[#B0841D] dark:text-[#E5B94C]">{{ totalTracked }} / {{ maxLimit }}</span>
+        </div>
         <div class="mt-2 flex items-baseline gap-2">
-          <span class="text-2xl font-bold text-slate-900 dark:text-white">{{ totalTracked }}</span>
-          <span class="text-xs text-slate-400">из {{ maxLimit }} доступных</span>
+          <span class="text-3xl font-bold text-[#151922] dark:text-white">{{ totalTracked }}</span>
+          <span class="text-xs text-slate-500 dark:text-slate-400">товаров</span>
+        </div>
+        <!-- Мини-график как в референсе -->
+        <svg viewBox="0 0 120 28" class="w-full h-7 mt-2 overflow-visible">
+          <defs>
+            <linearGradient id="miniGoldGrad" x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0%" stop-color="#E5B94C" stop-opacity="0.35" />
+              <stop offset="100%" stop-color="#E5B94C" stop-opacity="0" />
+            </linearGradient>
+          </defs>
+          <polygon points="0,28 0,22 24,18 48,20 72,11 96,13 120,4 120,28" fill="url(#miniGoldGrad)" />
+          <polyline points="0,22 24,18 48,20 72,11 96,13 120,4" fill="none" stroke="#E5B94C" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </div>
+
+      <div class="saas-card p-5 flex items-center justify-between gap-4">
+        <div>
+          <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Цель достигнута</div>
+          <div class="mt-2 flex items-baseline gap-2">
+            <span class="text-3xl font-bold text-emerald-600 dark:text-emerald-400">{{ targetReachedCount }}</span>
+            <span class="text-xs text-slate-500 dark:text-slate-400">позиций</span>
+          </div>
+          <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Готовы к покупке</div>
+        </div>
+        <!-- Кольцевой прогресс как в референсе -->
+        <div class="relative w-16 h-16 shrink-0 flex items-center justify-center">
+          <svg class="w-16 h-16 -rotate-90" viewBox="0 0 64 64">
+            <circle cx="32" cy="32" r="26" fill="none" stroke-width="5" class="stroke-[#D5D9E0] dark:stroke-[#232A34]" />
+            <circle
+              cx="32"
+              cy="32"
+              r="26"
+              fill="none"
+              stroke-width="5"
+              stroke="#E5B94C"
+              stroke-linecap="round"
+              :stroke-dasharray="163.36"
+              :stroke-dashoffset="163.36 - (163.36 * (totalTracked ? targetReachedCount / totalTracked : 0))"
+            />
+          </svg>
+          <span class="absolute text-xs font-bold text-[#151922] dark:text-white">
+            {{ totalTracked ? Math.round((targetReachedCount / totalTracked) * 100) : 0 }}%
+          </span>
         </div>
       </div>
 
-      <div class="saas-card p-5">
-        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Достигли желаемой цены</div>
+      <div class="saas-card p-5 flex flex-col justify-between">
+        <div class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Фейк-скидки</div>
         <div class="mt-2 flex items-baseline gap-2">
-          <span class="text-2xl font-bold text-emerald-600 dark:text-emerald-400">{{ targetReachedCount }}</span>
-          <span class="text-xs text-slate-400">позиций</span>
+          <span class="text-3xl font-bold text-[#B0841D] dark:text-[#E5B94C]">{{ fakeDiscountsCount }}</span>
+          <span class="text-xs text-slate-500 dark:text-slate-400">выявлено</span>
         </div>
-      </div>
-
-      <div class="saas-card p-5">
-        <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Искусственные скидки</div>
-        <div class="mt-2 flex items-baseline gap-2">
-          <span class="text-2xl font-bold text-amber-600 dark:text-amber-400">{{ fakeDiscountsCount }}</span>
-          <span class="text-xs text-slate-400">выявлено</span>
+        <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-2">
+          {{ fakeDiscountsCount > 0 ? 'Обнаружено завышение цены' : 'Все цены честные' }}
         </div>
       </div>
 
       <div class="saas-card p-5 flex flex-col justify-between">
         <div class="flex items-center justify-between">
-          <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Уведомления Telegram</span>
+          <span class="text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">Telegram</span>
           <span
-            :class="auth.user?.telegram_linked ? 'bg-emerald-50 text-emerald-600 dark:bg-emerald-950/70 dark:text-emerald-400' : 'bg-amber-50 text-amber-600 dark:bg-amber-950/70 dark:text-amber-400'"
-            class="px-2 py-0.5 rounded-full text-[11px] font-semibold"
+            :class="auth.user?.telegram_linked ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25' : 'bg-amber-500/15 text-amber-700 dark:text-[#E5B94C] border border-amber-500/25'"
+            class="px-2.5 py-0.5 rounded-full text-[11px] font-semibold"
           >
-            {{ auth.user?.telegram_linked ? 'Активны' : 'Не подключены' }}
+            {{ auth.user?.telegram_linked ? 'Активен' : 'Не подключён' }}
           </span>
         </div>
-        <router-link to="/app/settings" class="text-xs text-indigo-600 dark:text-indigo-400 font-medium hover:underline mt-2 inline-block">
-          Настроить каналы связи →
+        <div class="text-xs text-slate-500 dark:text-slate-400 mt-2">
+          Мгновенные алерты при падении цены
+        </div>
+        <router-link to="/app/settings" class="text-xs text-[#B0841D] dark:text-[#E5B94C] font-semibold hover:underline mt-2 inline-block">
+          Настроить каналы →
         </router-link>
       </div>
     </div>
@@ -79,9 +122,9 @@
           </label>
           <input
             v-model="trackForm.url"
-            type="url"
+            type="text"
             required
-            placeholder="https://www.wildberries.ru/catalog/211695539/detail.aspx"
+            placeholder="wildberries.ru/catalog/211695539/detail.aspx или https://www.ozon.ru/product/..."
             class="input-field"
           />
         </div>
@@ -177,27 +220,27 @@
       <div
         v-for="item in trackedItems"
         :key="item.tracking_id"
-        class="saas-card overflow-hidden flex flex-col justify-between hover:shadow-md transition-shadow"
+        class="saas-card overflow-hidden flex flex-col justify-between hover:border-[#C59626]/60 dark:hover:border-[#E5B94C]/50 hover:shadow-lg transition-all"
       >
         <div>
           <!-- Верхняя плашка карточки -->
-          <div class="px-5 py-3 bg-slate-50/80 dark:bg-slate-800/50 border-b border-slate-100 dark:border-slate-800 flex items-center justify-between text-xs">
+          <div class="px-5 py-3 bg-[#ECEEF2]/80 dark:bg-[#10141A] border-b border-[#D5D9E0] dark:border-[#232A34] flex items-center justify-between text-xs">
             <div class="flex items-center gap-2">
-              <span class="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-700 dark:bg-indigo-950 dark:text-indigo-300 font-semibold uppercase text-[11px]">
+              <span class="px-2.5 py-0.5 rounded-full bg-[#C59626]/15 text-[#9A7214] dark:bg-[#E5B94C]/15 dark:text-[#E5B94C] border border-[#C59626]/30 dark:border-[#E5B94C]/30 font-semibold uppercase text-[10px] tracking-wide">
                 {{ item.marketplace_name }}
               </span>
-              <span class="text-slate-400 font-mono">#{{ item.article }}</span>
+              <span class="text-slate-400 font-mono text-[11px]">#{{ item.article }}</span>
             </div>
 
             <span
               v-if="item.is_fake_discount"
-              class="px-2 py-0.5 rounded-full bg-amber-50 text-amber-700 dark:bg-amber-950/80 dark:text-amber-300 text-[11px] font-medium"
+              class="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 text-[11px] font-medium"
             >
               Искусственная скидка
             </span>
             <span
               v-else
-              class="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/80 dark:text-emerald-300 text-[11px] font-medium"
+              class="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/25 text-[11px] font-medium"
             >
               Честная цена
             </span>
@@ -209,43 +252,59 @@
               :src="item.image_url"
               :alt="item.title"
               @error="onImgError"
-              class="w-20 h-24 object-cover rounded-xl border border-slate-200 dark:border-slate-700 bg-white shrink-0"
+              class="w-20 h-24 object-cover rounded-xl border border-[#D5D9E0] dark:border-[#262E3A] bg-white shrink-0"
             />
             <div class="min-w-0 flex-1">
-              <div class="text-xs text-slate-400 mb-1">
-                {{ item.brand || 'Без бренда' }}
-                <span v-if="item.reviews_count > 0">• ★ {{ item.rating }} ({{ item.reviews_count }})</span>
+              <div class="text-xs text-slate-500 dark:text-slate-400 mb-1 flex items-center gap-1.5 truncate">
+                <span class="truncate">{{ item.brand && item.brand !== item.marketplace_name ? item.brand : 'Без бренда' }}</span>
+                <span v-if="item.reviews_count > 0" class="text-[#C59626] dark:text-[#E5B94C] shrink-0">• ★ {{ item.rating }} ({{ item.reviews_count }})</span>
               </div>
               <router-link
                 :to="`/app/product/${item.product_id}`"
-                class="font-semibold text-sm text-slate-900 dark:text-white hover:text-indigo-600 dark:hover:text-indigo-400 line-clamp-2 transition-colors"
+                class="font-semibold text-sm text-[#151922] dark:text-white hover:text-[#B0841D] dark:hover:text-[#E5B94C] line-clamp-2 transition-colors"
               >
                 {{ item.title }}
               </router-link>
-              <div v-if="item.category_name" class="text-[11px] text-slate-400 mt-1 truncate">
-                {{ item.category_name }}
-              </div>
             </div>
           </div>
 
-          <!-- Блок цен -->
-          <div class="px-5 py-3.5 bg-slate-50/50 dark:bg-slate-800/30 border-t border-b border-slate-100 dark:border-slate-800 grid grid-cols-2 gap-3">
-            <div>
-              <div class="text-[11px] text-slate-400">Текущая цена</div>
-              <div class="text-lg font-bold text-slate-900 dark:text-white mt-0.5">
-                {{ formatRub(item.current_price) }}
-                <span v-if="item.original_price" class="text-xs text-slate-400 line-through font-normal ml-1">
-                  {{ formatRub(item.original_price) }}
-                </span>
+          <!-- Блок цен + прогресс до цели -->
+          <div class="px-5 py-3.5 bg-[#ECEEF2]/60 dark:bg-[#10141A]/80 border-t border-b border-[#D5D9E0] dark:border-[#232A34] space-y-2.5">
+            <div class="grid grid-cols-2 gap-3">
+              <div>
+                <div class="text-[11px] text-slate-500 dark:text-slate-400">Текущая цена</div>
+                <div class="text-lg font-bold text-[#151922] dark:text-white mt-0.5">
+                  {{ formatRub(item.current_price) }}
+                  <span v-if="item.original_price" class="text-xs text-slate-400 line-through font-normal ml-1">
+                    {{ formatRub(item.original_price) }}
+                  </span>
+                </div>
+              </div>
+              <div class="text-right">
+                <div class="text-[11px] text-slate-500 dark:text-slate-400">Желаемая цена</div>
+                <div
+                  :class="item.is_target_reached ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#B0841D] dark:text-[#E5B94C]'"
+                  class="text-lg font-bold mt-0.5"
+                >
+                  {{ formatRub(item.target_price) }}
+                </div>
               </div>
             </div>
-            <div class="text-right">
-              <div class="text-[11px] text-slate-400">Желаемая цена</div>
-              <div
-                :class="item.is_target_reached ? 'text-emerald-600 dark:text-emerald-400' : 'text-indigo-600 dark:text-indigo-400'"
-                class="text-lg font-bold mt-0.5"
-              >
-                {{ formatRub(item.target_price) }}
+
+            <!-- Индикатор близости к цели -->
+            <div>
+              <div class="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 mb-1">
+                <span>{{ item.is_target_reached ? 'Цель достигнута!' : 'До желаемой цены' }}</span>
+                <span class="font-semibold" :class="item.is_target_reached ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#B0841D] dark:text-[#E5B94C]'">
+                  {{ item.is_target_reached ? 'Готово' : `-${formatRub(Math.max(0, item.current_price - item.target_price))}` }}
+                </span>
+              </div>
+              <div class="h-1.5 w-full rounded-full bg-[#D5D9E0] dark:bg-[#232A34] overflow-hidden">
+                <div
+                  class="h-full rounded-full transition-all duration-300"
+                  :class="item.is_target_reached ? 'bg-emerald-500' : 'bg-gradient-to-r from-[#C59626] to-[#E5B94C]'"
+                  :style="{ width: item.is_target_reached ? '100%' : `${Math.min(95, Math.max(12, Math.round((item.target_price / (item.current_price || 1)) * 100)))}%` }"
+                ></div>
               </div>
             </div>
           </div>
@@ -279,7 +338,7 @@
             :to="`/app/product/${item.product_id}`"
             class="btn-primary w-full !py-2 !text-xs"
           >
-            Открыть аналитику и историю цен →
+            Аналитика и история цен →
           </router-link>
         </div>
       </div>
@@ -288,6 +347,8 @@
 </template>
 
 <script setup>
+import { useCurrency } from '../composables/useCurrency'
+const { formatPrice: formatRub } = useCurrency()
 import { computed, onMounted, reactive, ref } from 'vue'
 import api from '../api/client'
 import { useAuthStore } from '../stores/auth'
@@ -346,9 +407,14 @@ const handleAddProduct = async () => {
   feedbackError.value = false
   adding.value = true
   try {
+    let normalizedUrl = (trackForm.url || '').trim()
+    if (inputMode.value === 'url' && normalizedUrl && !/^https?:\/\//i.test(normalizedUrl)) {
+      normalizedUrl = `https://${normalizedUrl}`
+      trackForm.url = normalizedUrl
+    }
     const payload =
       inputMode.value === 'url'
-        ? { url: trackForm.url, target_price: trackForm.target_price || undefined }
+        ? { url: normalizedUrl, target_price: trackForm.target_price || undefined }
         : {
             marketplace_code: trackForm.marketplace_code,
             article: trackForm.article,
@@ -398,8 +464,6 @@ const deleteTracked = async (productId) => {
   }
 }
 
-const formatRub = (v) =>
-  new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 }).format(v || 0)
 
 onMounted(() => {
   fetchTrackedProducts()

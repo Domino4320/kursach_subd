@@ -169,11 +169,53 @@
         </button>
       </form>
     </div>
+
+    <!-- Настройка SMTP для отправки писем -->
+    <div class="saas-card p-6 space-y-4">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Почтовый сервер (SMTP) для подтверждения Email</h2>
+          <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Настройки реальной отправки 6-значных кодов подтверждения при регистрации новых пользователей (Gmail / Яндекс / Mail.ru).
+          </p>
+        </div>
+        <span
+          :class="smtpConfigured ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'"
+          class="px-3 py-1 rounded-full text-xs font-semibold"
+        >
+          {{ smtpConfigured ? `Настроен (${smtpForm.user})` : 'Не настроен' }}
+        </span>
+      </div>
+
+      <form @submit.prevent="saveSmtpSettings" class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+        <div class="sm:col-span-3">
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">SMTP Хост</label>
+          <input v-model="smtpForm.host" type="text" required placeholder="smtp.gmail.com" class="input-field !py-2 !text-xs" />
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Порт</label>
+          <input v-model.number="smtpForm.port" type="number" required placeholder="465" class="input-field !py-2 !text-xs" />
+        </div>
+        <div class="sm:col-span-3">
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Email отправителя</label>
+          <input v-model="smtpForm.user" type="email" required placeholder="you@gmail.com" class="input-field !py-2 !text-xs" />
+        </div>
+        <div class="sm:col-span-2">
+          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Пароль приложения</label>
+          <input v-model="smtpForm.password" type="password" required placeholder="16 символов" class="input-field !py-2 !text-xs" />
+        </div>
+        <div class="sm:col-span-2">
+          <button type="submit" :disabled="savingSmtp" class="btn-primary w-full !py-2 !text-xs">
+            {{ savingSmtp ? '...' : 'Сохранить SMTP' }}
+          </button>
+        </div>
+      </form>
+    </div>
   </div>
 </template>
 
 <script setup>
-import { ref, onMounted } from 'vue'
+import { ref, reactive, onMounted } from 'vue'
 import { useAuthStore } from '../stores/auth'
 import api from '../api/client'
 
@@ -185,6 +227,14 @@ const directChatId = ref('')
 const directUsername = ref('')
 const webhookUrl = ref('')
 const savingWebhook = ref(false)
+const smtpConfigured = ref(false)
+const savingSmtp = ref(false)
+const smtpForm = reactive({
+  host: 'smtp.gmail.com',
+  port: 465,
+  user: '',
+  password: '',
+})
 const msg = ref('')
 const err = ref('')
 
@@ -239,11 +289,39 @@ async function saveWebhook() {
   }
 }
 
+async function saveSmtpSettings() {
+  savingSmtp.value = true
+  err.value = ''
+  msg.value = ''
+  try {
+    const { data } = await api.post('/auth/smtp-config', {
+      host: smtpForm.host,
+      port: smtpForm.port,
+      user: smtpForm.user,
+      password: smtpForm.password,
+      from_name: 'PulsePrice',
+    })
+    smtpConfigured.value = data.configured
+    msg.value = `SMTP-сервер (${data.host}) успешно сохранен для отправки писем подтверждения!`
+  } catch (e) {
+    err.value = e.response?.data?.detail || 'Ошибка при сохранении настроек SMTP'
+  } finally {
+    savingSmtp.value = false
+  }
+}
+
 onMounted(async () => {
   await auth.fetchMe()
   webhookUrl.value = auth.user?.webhook_url || ''
   if (auth.user?.telegram_chat_id) {
     directChatId.value = auth.user.telegram_chat_id
   }
+  try {
+    const { data } = await api.get('/auth/smtp-status')
+    smtpConfigured.value = data.configured
+    if (data.host) smtpForm.host = data.host
+    if (data.port) smtpForm.port = data.port
+    if (data.user) smtpForm.user = data.user
+  } catch (_) {}
 })
 </script>

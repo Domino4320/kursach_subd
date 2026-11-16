@@ -125,11 +125,60 @@
       <!-- ШАГ 2: Подтверждение почты по 6-значному коду -->
       <form v-else @submit.prevent="handleVerifyCode" class="space-y-4">
         <div
-          v-if="previewCode"
-          class="p-3.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800/80 text-xs text-indigo-900 dark:text-indigo-200"
+          v-if="emailSent"
+          class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/80 text-xs text-emerald-900 dark:text-emerald-200"
         >
-          <div class="font-medium mb-1">Входящее письмо (локальный почтовый бокс):</div>
-          <div>Ваш код подтверждения: <strong class="font-mono text-base tracking-widest text-indigo-600 dark:text-indigo-400">{{ previewCode }}</strong></div>
+          <div class="font-semibold mb-1">✓ Письмо успешно отправлено на {{ email }}</div>
+          <div>Проверьте папку «Входящие» (или «Спам») и введите 6-значный код из письма.</div>
+        </div>
+
+        <div
+          v-else
+          class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/80 text-xs text-amber-900 dark:text-amber-200 space-y-3"
+        >
+          <div class="font-semibold text-amber-800 dark:text-amber-300">
+            Настройка SMTP для отправки реального письма на {{ email }}
+          </div>
+          <p class="text-[11px] leading-relaxed">
+            {{ smtpError || 'Для отправки реальных писем укажите почту отправителя и пароль приложения (App Password от Gmail, Яндекс или Mail.ru).' }}
+          </p>
+
+          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
+            <input
+              v-model="smtpForm.host"
+              type="text"
+              placeholder="smtp.gmail.com"
+              class="input-field !py-1.5 !text-xs sm:col-span-2"
+            />
+            <input
+              v-model.number="smtpForm.port"
+              type="number"
+              placeholder="465"
+              class="input-field !py-1.5 !text-xs"
+            />
+          </div>
+          <div class="grid grid-cols-1 gap-2">
+            <input
+              v-model="smtpForm.user"
+              type="email"
+              placeholder="Почта отправителя (например, your@gmail.com)"
+              class="input-field !py-1.5 !text-xs"
+            />
+            <input
+              v-model="smtpForm.password"
+              type="password"
+              placeholder="Пароль приложения (16 символов для Gmail / Yandex)"
+              class="input-field !py-1.5 !text-xs"
+            />
+          </div>
+          <button
+            type="button"
+            @click="saveSmtpAndResend"
+            :disabled="savingSmtp"
+            class="btn-secondary w-full !py-2 !text-xs font-semibold"
+          >
+            {{ savingSmtp ? 'Подключение к SMTP и отправка...' : 'Сохранить SMTP и отправить письмо с кодом' }}
+          </button>
         </div>
 
         <div>
@@ -164,8 +213,9 @@
 </template>
 
 <script setup>
-import { computed, ref } from 'vue'
+import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import api from '../api/client'
 import { useAuthStore } from '../stores/auth'
 
 const auth = useAuthStore()
@@ -177,7 +227,15 @@ const email = ref('')
 const password = ref('')
 const fullName = ref('')
 const verificationCode = ref('')
-const previewCode = ref('')
+const emailSent = ref(false)
+const smtpError = ref('')
+const savingSmtp = ref(false)
+const smtpForm = reactive({
+  host: 'smtp.gmail.com',
+  port: 465,
+  user: '',
+  password: '',
+})
 const submitting = ref(false)
 const errorMsg = ref('')
 
@@ -218,18 +276,23 @@ const handleSubmit = async () => {
       router.push('/app/dashboard')
     } else {
       const res = await auth.register(email.value, fullName.value, password.value)
-      previewCode.value = res.verification_code_preview || ''
-      verificationCode.value = res.verification_code_preview || ''
+      emailSent.value = !!res.email_sent
+      smtpError.value = res.smtp_error || ''
+      if (!smtpForm.user) smtpForm.user = email.value
+      verificationCode.value = ''
       step.value = 'verify'
     }
   } catch (err) {
     const detail = err.response?.data?.detail
     if (typeof detail === 'string' && detail.startsWith('EMAIL_NOT_VERIFIED:')) {
       const parts = detail.split(':')
-      previewCode.value = parts[1] || ''
-      verificationCode.value = parts[1] || ''
+      const statusFlag = parts[1] || ''
+      emailSent.value = statusFlag === 'SENT'
+      smtpError.value = statusFlag === 'SENT' ? '' : parts.slice(2).join(':')
+      if (!smtpForm.user) smtpForm.user = email.value
+      verificationCode.value = ''
       step.value = 'verify'
-      errorMsg.value = parts.slice(2).join(':')
+      errorMsg.value = statusFlag === 'SENT' ? parts.slice(2).join(':') : ''
     } else if (Array.isArray(detail)) {
       errorMsg.value = detail.map((d) => d.msg).join('; ')
     } else {
@@ -257,10 +320,32 @@ const handleResend = async () => {
   errorMsg.value = ''
   try {
     const res = await auth.resendVerification(email.value)
-    previewCode.value = res.verification_code_preview || ''
-    verificationCode.value = res.verification_code_preview || ''
+    emailSent.value = !!res.email_sent
+    smtpError.value = res.smtp_error || ''
   } catch (err) {
     errorMsg.value = err.response?.data?.detail || 'Не удалось отправить код повторно'
+  }
+}
+
+const saveSmtpAndResend = async () => {
+  errorMsg.value = ''
+  smtpError.value = ''
+  savingSmtp.value = true
+  try {
+    await api.post('/auth/smtp-config', {
+      host: smtpForm.host,
+      port: smtpForm.port,
+      user: smtpForm.user,
+      password: smtpForm.password,
+      from_name: 'PulsePrice',
+    })
+    const res = await auth.resendVerification(email.value)
+    emailSent.value = !!res.email_sent
+    smtpError.value = res.smtp_error || ''
+  } catch (err) {
+    smtpError.value = err.response?.data?.detail || 'Ошибка сохранения настроек SMTP'
+  } finally {
+    savingSmtp.value = false
   }
 }
 </script>

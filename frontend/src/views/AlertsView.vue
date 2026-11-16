@@ -63,6 +63,8 @@
 </template>
 
 <script setup>
+import { useCurrency } from '../composables/useCurrency'
+const { formatPrice: formatRub } = useCurrency()
 import { onMounted, ref } from 'vue'
 import api from '../api/client'
 
@@ -79,8 +81,6 @@ const fetchAlerts = async () => {
   }
 }
 
-const formatRub = (v) =>
-  new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 }).format(v || 0)
 
 onMounted(() => {
   fetchAlerts()

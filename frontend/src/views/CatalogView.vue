@@ -82,6 +82,8 @@
 </template>
 
 <script setup>
+import { useCurrency } from '../composables/useCurrency'
+const { formatPrice: formatRub } = useCurrency()
 import { onMounted, ref } from 'vue'
 import api from '../api/client'
 import { useAuthStore } from '../stores/auth'
@@ -113,8 +115,6 @@ const quickTrack = async (p) => {
   await auth.fetchMe()
 }
 
-const formatRub = (v) =>
-  new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 }).format(v || 0)
 
 onMounted(() => {
   fetchCatalog()

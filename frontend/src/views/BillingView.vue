@@ -10,17 +10,23 @@
           Управляйте подпиской, расширяйте лимиты отслеживаемых товаров и просматривайте историю платежей
         </p>
       </div>
-      <div class="flex items-center gap-3">
-        <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Текущий статус:</span>
-        <span
-          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold"
-          :class="auth.isPremium
-            ? 'bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-800/60'
-            : 'bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-300'"
-        >
-          <span class="w-2 h-2 rounded-full" :class="auth.isPremium ? 'bg-indigo-500' : 'bg-slate-400'"></span>
-          {{ auth.isPremium ? 'PRO План активен' : 'Базовый план (Free)' }}
-        </span>
+      <div class="flex flex-col sm:items-end gap-1">
+        <div class="flex items-center gap-3">
+          <span class="text-xs font-medium text-slate-500 dark:text-slate-400">Текущий статус:</span>
+          <span
+            class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold"
+            :class="auth.isPremium
+              ? 'bg-[#C59626]/15 text-[#9A7214] dark:bg-[#E5B94C]/15 dark:text-[#E5B94C] border border-[#C59626]/30 dark:border-[#E5B94C]/30'
+              : 'bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300'"
+          >
+            <span class="w-2 h-2 rounded-full" :class="auth.isPremium ? 'bg-[#C59626] dark:bg-[#E5B94C]' : 'bg-slate-400'"></span>
+            {{ auth.isPremium ? 'PRO План активен' : 'Базовый план (Free)' }}
+          </span>
+        </div>
+        <div v-if="auth.isPremium && subExpiresFormatted" class="text-xs text-slate-500 dark:text-slate-400">
+          Срок подписки: до <strong class="text-[#151922] dark:text-[#E5B94C]">{{ subExpiresFormatted }}</strong>
+          <span v-if="subDaysLeft !== null"> (осталось {{ subDaysLeft }} дн.)</span>
+        </div>
       </div>
     </div>
 
@@ -148,12 +154,31 @@
         </div>
 
         <div class="mt-8 pt-6 border-t border-slate-100 dark:border-slate-800 space-y-3">
+          <div
+            v-if="auth.isPremium && subExpiresFormatted"
+            class="p-3 rounded-xl bg-[#C59626]/10 dark:bg-[#E5B94C]/10 border border-[#C59626]/25 dark:border-[#E5B94C]/25 text-xs flex items-center justify-between"
+          >
+            <span class="text-slate-600 dark:text-slate-300">Активна до:</span>
+            <span class="font-semibold text-[#9A7214] dark:text-[#E5B94C]">
+              {{ subExpiresFormatted }} ({{ subDaysLeft }} дн.)
+            </span>
+          </div>
+
           <button
             @click="startCheckout"
             :disabled="loadingCheckout"
             class="btn-primary w-full py-3"
           >
             {{ loadingCheckout ? 'Переход к оплате...' : (auth.isPremium ? 'Продлить PRO еще на 30 дней (490 ₽)' : 'Подключить PRO за 490 ₽') }}
+          </button>
+
+          <button
+            v-if="auth.isPremium"
+            @click="cancelSubscription"
+            :disabled="cancellingSub"
+            class="btn-danger w-full py-2.5 text-xs font-semibold"
+          >
+            {{ cancellingSub ? 'Отмена подписки...' : 'Отменить подписку PRO' }}
           </button>
         </div>
       </div>
@@ -262,11 +287,29 @@ const router = useRouter()
 
 const payments = ref([])
 const loadingCheckout = ref(false)
+const cancellingSub = ref(false)
 const msg = ref('')
 const err = ref('')
 
 const trackedCount = computed(() => auth.user?.tracked_count || 0)
 const maxLimit = computed(() => auth.user?.role?.max_tracked_products || 5)
+
+const subExpiresFormatted = computed(() => {
+  const exp = auth.user?.subscription_expires_at
+  if (!exp) return null
+  return new Date(exp).toLocaleDateString('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  })
+})
+
+const subDaysLeft = computed(() => {
+  const exp = auth.user?.subscription_expires_at
+  if (!exp) return null
+  const diffMs = new Date(exp).getTime() - Date.now()
+  return Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)))
+})
 
 function formatDate(val) {
   if (!val) return '—'
@@ -301,6 +344,23 @@ async function startCheckout() {
     err.value = e.response?.data?.detail || 'Не удалось создать счет на оплату'
   } finally {
     loadingCheckout.value = false
+  }
+}
+
+async function cancelSubscription() {
+  if (!confirm('Вы действительно хотите отменить подписку PRO и перейти на Базовый тариф (Free)?')) return
+  cancellingSub.value = true
+  err.value = ''
+  msg.value = ''
+  try {
+    const { data } = await api.post('/payments/cancel-subscription')
+    msg.value = data.message || 'Подписка успешно отменена'
+    await auth.fetchMe()
+    await loadHistory()
+  } catch (e) {
+    err.value = e.response?.data?.detail || 'Не удалось отменить подписку'
+  } finally {
+    cancellingSub.value = false
   }
 }
 

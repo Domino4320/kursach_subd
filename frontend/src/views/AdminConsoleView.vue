@@ -179,7 +179,7 @@
             </div>
             <div class="p-3 rounded-xl bg-emerald-50/60 dark:bg-emerald-950/30">
               <div class="text-xs text-emerald-600 dark:text-emerald-400">Успешно (24ч)</div>
-              <div class="mt-1 font-bold text-emerald-700 dark:text-emerald-300">{{ m.successful_requests_24h }}</div>
+              <div class="mt-1 font-bold text-emerald-700 dark:text-emerald-300">{{ m.success_requests_24h }}</div>
             </div>
             <div class="p-3 rounded-xl bg-rose-50/60 dark:bg-rose-950/30">
               <div class="text-xs text-rose-600 dark:text-rose-400">Ошибки (24ч)</div>

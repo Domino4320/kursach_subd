@@ -349,6 +349,8 @@
 </template>
 
 <script setup>
+import { useCurrency } from '../composables/useCurrency'
+const { formatPrice: formatRub } = useCurrency()
 import { onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '../api/client'
@@ -485,8 +487,6 @@ const downloadExport = async (fmt) => {
   }
 }
 
-const formatRub = (v) =>
-  new Intl.NumberFormat('ru-RU', { style: 'currency', currency: 'RUB', maximumFractionDigits: 0 }).format(v || 0)
 
 watch(activeTab, (tab) => {
   if (tab === 'forecast' && !forecast.value) loadForecast()
