@@ -7,7 +7,7 @@ class Settings(BaseSettings):
     DEBUG: bool = True
     SECRET_KEY: str = "super-secret-jwt-key-change-in-production-9f8d7a6b5c4e3f2a1b0c"
     ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 120
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 10080
     REFRESH_TOKEN_EXPIRE_DAYS: int = 30
 
     POSTGRES_USER: str = "pulseprice"
@@ -42,6 +42,15 @@ class Settings(BaseSettings):
 
     PAYMENT_WEBHOOK_SECRET: str = "whsec_pulseprice_emulator_hmac_secret_2026"
     FRONTEND_BASE_URL: str = "http://localhost:5173"
+
+    # SMTP Email Settings for real email verification
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 465
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_FROM_EMAIL: str = ""
+    SMTP_FROM_NAME: str = "PulsePrice"
+    SMTP_USE_TLS: bool = True
 
     TELEGRAM_BOT_TOKEN: str = ""
     TELEGRAM_BOT_USERNAME: str = "PulsePriceTrackerBot"

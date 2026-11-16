@@ -11,7 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.security import get_current_user
-from app.db.models import AuditLog, Payment, Role, User
+from app.db.models import AuditLog, Payment, Role, Subscription, User
 from app.db.session import get_db
 
 router = APIRouter(prefix="/payments", tags=["Payments & Subscriptions (UC-10)"])
@@ -199,3 +199,42 @@ async def get_my_payments(
         }
         for p in rows
     ]
+
+
+@router.post("/cancel-subscription")
+async def cancel_my_subscription(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    sub_res = await db.execute(
+        select(Subscription).where(
+            Subscription.user_id == current_user.id,
+            Subscription.status == "active",
+        )
+    )
+    active_subs = sub_res.scalars().all()
+    for sub in active_subs:
+        sub.status = "cancelled"
+
+    if current_user.role.code != "admin":
+        free_role_res = await db.execute(select(Role).where(Role.code == "free"))
+        free_role = free_role_res.scalar_one_or_none()
+        if free_role:
+            current_user.role_id = free_role.id
+
+    db.add(
+        AuditLog(
+            actor_user_id=current_user.id,
+            event_type="SUBSCRIPTION_CANCELLED_BY_USER",
+            severity="INFO",
+            entity_type="subscription",
+            entity_id=str(current_user.id),
+            description=f"Пользователь {current_user.email} отменил подписку PRO",
+            details_json={"cancelled_subscriptions": len(active_subs)},
+        )
+    )
+    await db.commit()
+    return {
+        "status": "cancelled",
+        "message": "Подписка PRO успешно отменена. Ваш тариф переведен на Базовый (Free).",
+    }

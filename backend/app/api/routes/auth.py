@@ -20,6 +20,7 @@ from app.core.security import (
 from app.db.models import (
     AuditLog,
     Role,
+    Subscription,
     User,
     UserNotificationChannel,
     UserSession,
@@ -34,12 +35,15 @@ from app.schemas.auth import (
     RegistrationPendingOut,
     ResendVerificationRequest,
     RoleOut,
+    SmtpConfigRequest,
+    SmtpStatusOut,
     TelegramBindTokenOut,
     TelegramConfirmRequest,
     UserProfileOut,
     VerifyEmailRequest,
     WebhookConfigureRequest,
 )
+from app.services.email_service import EmailDeliveryService
 
 router = APIRouter(prefix="/auth", tags=["Auth & Users"])
 
@@ -67,6 +71,17 @@ async def build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
         elif ch.channel_type == "webhook" and ch.is_enabled:
             webhook_url = ch.destination
 
+    sub_res = await db.execute(
+        select(Subscription)
+        .where(
+            Subscription.user_id == user.id,
+            Subscription.status == "active",
+        )
+        .order_by(Subscription.expires_at.desc())
+        .limit(1)
+    )
+    active_sub = sub_res.scalar_one_or_none()
+
     return UserProfileOut(
         id=user.id,
         email=user.email,
@@ -89,6 +104,9 @@ async def build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
         telegram_linked=tg_linked,
         telegram_chat_id=tg_chat,
         webhook_url=webhook_url,
+        subscription_status=active_sub.status if active_sub else None,
+        subscription_started_at=active_sub.started_at if active_sub else None,
+        subscription_expires_at=active_sub.expires_at if active_sub else None,
         last_active_at=user.last_active_at,
         created_at=user.created_at,
     )
@@ -139,6 +157,9 @@ async def register_user(
         await db.flush()
 
     code = await _issue_email_verification_code(normalized_email)
+    email_sent, smtp_error = await EmailDeliveryService.send_verification_email(normalized_email, code)
+    smtp_cfg = await EmailDeliveryService.get_smtp_config()
+    smtp_configured = bool(smtp_cfg.get("host") and smtp_cfg.get("user") and smtp_cfg.get("password"))
 
     db.add(
         AuditLog(
@@ -147,7 +168,10 @@ async def register_user(
             severity="INFO",
             entity_type="user",
             entity_id=str(user_obj.id),
-            description=f"Создана заявка на регистрацию {normalized_email}, отправлен код подтверждения почты",
+            description=(
+                f"Создана заявка на регистрацию {normalized_email}, "
+                f"отправка письма по SMTP: {'успешно' if email_sent else smtp_error}"
+            ),
             ip_address=request.client.host if request.client else "127.0.0.1",
         )
     )
@@ -156,8 +180,15 @@ async def register_user(
     return RegistrationPendingOut(
         status="verification_required",
         email=normalized_email,
-        message=f"На адрес {normalized_email} отправлен 6-значный код подтверждения.",
-        verification_code_preview=code,
+        message=(
+            f"На адрес {normalized_email} отправлено реальное письмо с 6-значным кодом подтверждения."
+            if email_sent
+            else f"Для отправки реального письма на {normalized_email} укажите настройки SMTP-сервера."
+        ),
+        email_sent=email_sent,
+        smtp_configured=smtp_configured,
+        smtp_error=smtp_error,
+        verification_code_preview=None,
         expires_in_seconds=600,
     )
 
@@ -240,12 +271,58 @@ async def resend_verification_code(
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Почта уже подтверждена")
 
     code = await _issue_email_verification_code(normalized_email)
+    email_sent, smtp_error = await EmailDeliveryService.send_verification_email(normalized_email, code)
+    smtp_cfg = await EmailDeliveryService.get_smtp_config()
+    smtp_configured = bool(smtp_cfg.get("host") and smtp_cfg.get("user") and smtp_cfg.get("password"))
+
     return RegistrationPendingOut(
         status="verification_required",
         email=normalized_email,
-        message=f"Новый код подтверждения отправлен на {normalized_email}.",
-        verification_code_preview=code,
+        message=(
+            f"Новый код подтверждения отправлен на {normalized_email}."
+            if email_sent
+            else f"Не удалось отправить письмо на {normalized_email}. Проверьте настройки SMTP."
+        ),
+        email_sent=email_sent,
+        smtp_configured=smtp_configured,
+        smtp_error=smtp_error,
+        verification_code_preview=None,
         expires_in_seconds=600,
+    )
+
+
+@router.get("/smtp-status", response_model=SmtpStatusOut)
+async def get_smtp_status() -> SmtpStatusOut:
+    cfg = await EmailDeliveryService.get_smtp_config()
+    configured = bool(cfg.get("host") and cfg.get("user") and cfg.get("password"))
+    return SmtpStatusOut(
+        configured=configured,
+        host=cfg.get("host") or "smtp.gmail.com",
+        port=int(cfg.get("port") or 465),
+        user=cfg.get("user") or "",
+        from_email=cfg.get("from_email") or "",
+        from_name=cfg.get("from_name") or "PulsePrice",
+    )
+
+
+@router.post("/smtp-config", response_model=SmtpStatusOut)
+async def update_smtp_config(payload: SmtpConfigRequest) -> SmtpStatusOut:
+    cfg = await EmailDeliveryService.save_smtp_config(
+        host=payload.host,
+        port=payload.port,
+        user=payload.user,
+        password=payload.password,
+        from_email=payload.user,
+        from_name=payload.from_name,
+    )
+    configured = bool(cfg.get("host") and cfg.get("user") and cfg.get("password"))
+    return SmtpStatusOut(
+        configured=configured,
+        host=cfg.get("host") or "smtp.gmail.com",
+        port=int(cfg.get("port") or 465),
+        user=cfg.get("user") or "",
+        from_email=cfg.get("from_email") or "",
+        from_name=cfg.get("from_name") or "PulsePrice",
     )
 
 
@@ -270,9 +347,16 @@ async def login_user(
 
     if not user.is_email_verified:
         code = await _issue_email_verification_code(normalized_email)
+        email_sent, smtp_error = await EmailDeliveryService.send_verification_email(normalized_email, code)
+        status_flag = "SENT" if email_sent else "SMTP_ERROR"
+        msg = (
+            "На вашу почту отправлен код подтверждения. Введите его для входа."
+            if email_sent
+            else (smtp_error or "Пожалуйста, настройте SMTP и подтвердите ваш Email перед входом")
+        )
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"EMAIL_NOT_VERIFIED:{code}:Пожалуйста, подтвердите ваш Email перед входом",
+            detail=f"EMAIL_NOT_VERIFIED:{status_flag}:{msg}",
         )
 
     if user.is_blocked:

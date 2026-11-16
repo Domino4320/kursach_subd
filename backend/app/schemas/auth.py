@@ -62,6 +62,9 @@ class UserProfileOut(BaseModel):
     telegram_linked: bool = False
     telegram_chat_id: Optional[str] = None
     webhook_url: Optional[str] = None
+    subscription_status: Optional[str] = None
+    subscription_started_at: Optional[datetime] = None
+    subscription_expires_at: Optional[datetime] = None
     last_active_at: datetime
     created_at: datetime
 
@@ -70,8 +73,28 @@ class RegistrationPendingOut(BaseModel):
     status: str = "verification_required"
     email: str
     message: str
+    email_sent: bool = False
+    smtp_configured: bool = False
+    smtp_error: Optional[str] = None
     verification_code_preview: Optional[str] = None
     expires_in_seconds: int = 600
+
+
+class SmtpConfigRequest(BaseModel):
+    host: str = Field(default="smtp.gmail.com", min_length=3, max_length=255)
+    port: int = Field(default=465, ge=1, le=65535)
+    user: EmailStr
+    password: str = Field(..., min_length=4, max_length=255)
+    from_name: str = Field(default="PulsePrice", max_length=120)
+
+
+class SmtpStatusOut(BaseModel):
+    configured: bool
+    host: str
+    port: int
+    user: str
+    from_email: str
+    from_name: str
 
 
 class AuthTokenResponse(BaseModel):
