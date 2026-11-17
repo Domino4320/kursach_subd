@@ -434,11 +434,17 @@ async def admin_force_reparse_and_flush_cache(
         except Exception:
             pass
 
+        saved_specs = prod.specs_json if isinstance(prod.specs_json, dict) else {}
+        saved_region = saved_specs.get("region_code")
+        saved_dest = saved_specs.get("wb_dest") if saved_region == "custom" else None
+
         scraped = await AntiBotMarketplaceScraper.scrape_product(
             prod.marketplace.code,
             prod.article,
             source_url=prod.url,
             fallback_title=prod.title,
+            region_code=saved_region,
+            custom_dest=saved_dest,
         )
         new_price = scraped.current_price
         if payload.simulate_price_drop_pct > 0:

@@ -1,13 +1,14 @@
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import random
-from typing import Optional
+from typing import Any, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlalchemy import func, or_, select, text
 from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.redis_client import cache_delete_pattern
 from app.core.security import get_current_user
 from app.db.models import (
     Category,
@@ -20,6 +21,7 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.schemas.products import (
+    ChangeRegionRequest,
     PaginatedTrackedListOut,
     PriceAlertLogOut,
     TrackedProductItemOut,
@@ -27,8 +29,23 @@ from app.schemas.products import (
     UpdateTrackingRequest,
 )
 from app.services.scraper import AntiBotMarketplaceScraper, parse_marketplace_input
+from app.services.wb_internal import DEFAULT_GEO_CODE, WB_GEO_ZONES, resolve_geo_zone
 
 router = APIRouter(prefix="/products", tags=["Catalog & Tracking"])
+
+
+def _extract_geo_info(specs: Optional[dict[str, Any]]) -> dict[str, Any]:
+    s = specs or {}
+    reg_code = s.get("region_code") or DEFAULT_GEO_CODE
+    custom_dest = s.get("wb_dest") if reg_code == "custom" else None
+    z = resolve_geo_zone(region_code=reg_code, custom_dest=custom_dest)
+    return {
+        "region_code": s.get("region_code") or z.code,
+        "pvz_label": s.get("pvz_label") or z.pvz_label,
+        "delivery_city": s.get("delivery_city") or z.city,
+        "delivery_country": s.get("delivery_country") or z.country,
+        "wb_dest": s.get("wb_dest") if s.get("wb_dest") is not None else z.wb_dest,
+    }
 
 
 def _orm_to_tracked_item(utp: UserTrackedProduct) -> TrackedProductItemOut:
@@ -37,6 +54,7 @@ def _orm_to_tracked_item(utp: UserTrackedProduct) -> TrackedProductItemOut:
     cat = p.category
     curr_p = float(p.current_price)
     targ_p = float(utp.target_price)
+    geo = _extract_geo_info(p.specs_json)
     return TrackedProductItemOut(
         tracking_id=utp.id,
         product_id=p.id,
@@ -65,9 +83,32 @@ def _orm_to_tracked_item(utp: UserTrackedProduct) -> TrackedProductItemOut:
         tracking_active=bool(utp.is_active),
         notify_on_restock=bool(utp.notify_on_restock),
         custom_note=utp.custom_note,
+        region_code=geo["region_code"],
+        pvz_label=geo["pvz_label"],
+        delivery_city=geo["delivery_city"],
+        delivery_country=geo["delivery_country"],
+        wb_dest=geo["wb_dest"],
         last_parsed_at=p.last_parsed_at,
         tracked_since=utp.created_at,
     )
+
+
+@router.get("/regions")
+async def list_delivery_regions() -> list[dict[str, Any]]:
+    """
+    Возвращает справочник стран, городов и пунктов выдачи (ПВЗ / гео-зон dest)
+    для точного определения региональной цены и стоимости доставки.
+    """
+    return [
+        {
+            "code": z.code,
+            "country": z.country,
+            "city": z.city,
+            "pvz_label": z.pvz_label,
+            "wb_dest": z.wb_dest,
+        }
+        for z in WB_GEO_ZONES.values()
+    ]
 
 
 @router.post("/track", response_model=TrackedProductItemOut, status_code=status.HTTP_201_CREATED)
@@ -77,8 +118,8 @@ async def add_product_to_tracking(
     db: AsyncSession = Depends(get_db),
 ) -> TrackedProductItemOut:
     """
-    Добавление товара на отслеживание по ссылке или артикулу.
-    Вся работа с данными идет через модели SQLAlchemy 2.0 + хранимые процедуры/триггеры PostgreSQL.
+    Добавление товара на отслеживание по ссылке или артикулу с учетом выбранного
+    маркетплейса и ПВЗ / города доставки (region_code / custom_dest).
     """
     try:
         mp_code, article, canonical_url = parse_marketplace_input(
@@ -89,7 +130,6 @@ async def add_product_to_tracking(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
-    # Проверяем лимит через ORM
     cnt_res = await db.execute(
         select(func.count(UserTrackedProduct.id)).where(
             UserTrackedProduct.user_id == current_user.id,
@@ -118,6 +158,7 @@ async def add_product_to_tracking(
         )
     )
     product = prod_res.scalar_one_or_none()
+    requested_geo = resolve_geo_zone(region_code=payload.region_code, custom_dest=payload.custom_dest)
 
     if not product:
         try:
@@ -126,11 +167,13 @@ async def add_product_to_tracking(
                 article,
                 source_url=payload.url,
                 hint_price=payload.target_price,
+                region_code=payload.region_code,
+                custom_dest=payload.custom_dest,
             )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
 
-        if scraped.is_antibot_block or scraped.http_status in (403, 429, 503):
+        if scraped.is_antibot_block or scraped.http_status in (403, 429, 498, 503):
             raise HTTPException(
                 status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                 detail=scraped.error_message
@@ -143,7 +186,6 @@ async def add_product_to_tracking(
                 detail=f"Товар с артикулом {article} не найден или удален с маркетплейса {marketplace.name}",
             )
 
-        # Находим или автоматически создаем реальную категорию товара через модель Category
         cat_res = await db.execute(
             select(Category).where(
                 Category.marketplace_id == marketplace.id,
@@ -180,7 +222,6 @@ async def add_product_to_tracking(
         db.add(product)
         await db.flush()
 
-        # Записываем реальную историю цен из price-history.json через модель PriceHistory
         if scraped.real_price_history:
             for pt in scraped.real_price_history[:-1]:
                 db.add(
@@ -193,7 +234,6 @@ async def add_product_to_tracking(
                     )
                 )
         else:
-            # Если маркетплейс отдал только текущую карточку без архива — создаем базовые ретроспективные точки вокруг реальной цены карточки
             now = datetime.now(timezone.utc)
             rng = random.Random(int(article[:6]) if article[:6].isdigit() else 42)
             base_p = float(scraped.current_price)
@@ -211,7 +251,6 @@ async def add_product_to_tracking(
 
         await db.flush()
 
-        # Финальная точка записывается через хранимую процедуру СУБД sp_record_scraped_snapshot
         await db.execute(
             text(
                 """
@@ -231,30 +270,45 @@ async def add_product_to_tracking(
                 "p_user_agent": scraped.user_agent,
             },
         )
-    elif product.status in ("inactive", "archived"):
-        try:
-            scraped = await AntiBotMarketplaceScraper.scrape_product(mp_code, article)
-            if scraped.http_status == 200:
-                await db.execute(
-                    text(
-                        """
-                        CALL sp_record_scraped_snapshot(
-                            :p_product_id, :p_new_price, :p_original_price, :p_in_stock,
-                            200, :p_response_time_ms, :p_user_agent, 'high_priority', NULL
-                        )
-                        """
-                    ),
-                    {
-                        "p_product_id": product.id,
-                        "p_new_price": scraped.current_price,
-                        "p_original_price": scraped.original_price,
-                        "p_in_stock": scraped.in_stock,
-                        "p_response_time_ms": scraped.response_time_ms,
-                        "p_user_agent": scraped.user_agent,
-                    },
+    else:
+        # Если товар уже был в каталоге, но пользователь выбрал другой ПВЗ / город или товар был неактивен —
+        # обновляем цену для выбранного ПВЗ
+        current_specs = dict(product.specs_json or {})
+        existing_dest = current_specs.get("wb_dest")
+        if product.status in ("inactive", "archived") or existing_dest != requested_geo.wb_dest:
+            try:
+                scraped = await AntiBotMarketplaceScraper.scrape_product(
+                    mp_code,
+                    article,
+                    source_url=product.url,
+                    fallback_title=product.title,
+                    region_code=payload.region_code,
+                    custom_dest=payload.custom_dest,
                 )
-        except Exception:
-            pass
+                if scraped.http_status == 200:
+                    product.specs_json = scraped.specs
+                    product.rating = scraped.rating
+                    product.reviews_count = scraped.reviews_count
+                    await db.execute(
+                        text(
+                            """
+                            CALL sp_record_scraped_snapshot(
+                                :p_product_id, :p_new_price, :p_original_price, :p_in_stock,
+                                200, :p_response_time_ms, :p_user_agent, 'high_priority', NULL
+                            )
+                            """
+                        ),
+                        {
+                            "p_product_id": product.id,
+                            "p_new_price": scraped.current_price,
+                            "p_original_price": scraped.original_price,
+                            "p_in_stock": scraped.in_stock,
+                            "p_response_time_ms": scraped.response_time_ms,
+                            "p_user_agent": scraped.user_agent,
+                        },
+                    )
+            except Exception:
+                pass
 
     target_price_dec = (
         Decimal(str(round(payload.target_price, 2)))
@@ -300,26 +354,100 @@ async def add_product_to_tracking(
     return _orm_to_tracked_item(link)
 
 
+@router.post("/{product_id}/region")
+async def change_product_delivery_region(
+    product_id: int,
+    payload: ChangeRegionRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict[str, Any]:
+    """
+    Меняет ПВЗ / город доставки для товара и немедленно пересчитывает живую цену
+    через внутренний API маркетплейса с новым параметром dest.
+    """
+    prod_res = await db.execute(select(Product).where(Product.id == product_id))
+    product = prod_res.scalar_one_or_none()
+    if not product:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
+
+    scraped = await AntiBotMarketplaceScraper.scrape_product(
+        product.marketplace.code,
+        product.article,
+        source_url=product.url,
+        fallback_title=product.title,
+        region_code=payload.region_code,
+        custom_dest=payload.custom_dest,
+    )
+    if scraped.http_status != 200:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Не удалось обновить цену для выбранного ПВЗ. Попробуйте позже.",
+        )
+
+    product.specs_json = scraped.specs
+    product.rating = scraped.rating
+    product.reviews_count = scraped.reviews_count
+
+    await db.execute(
+        text(
+            """
+            CALL sp_record_scraped_snapshot(
+                :p_product_id, :p_new_price, :p_original_price, :p_in_stock,
+                200, :p_response_time_ms, :p_user_agent, 'high_priority', NULL
+            )
+            """
+        ),
+        {
+            "p_product_id": product.id,
+            "p_new_price": scraped.current_price,
+            "p_original_price": scraped.original_price,
+            "p_in_stock": scraped.in_stock,
+            "p_response_time_ms": scraped.response_time_ms,
+            "p_user_agent": scraped.user_agent,
+        },
+    )
+    await db.commit()
+    await db.refresh(product)
+
+    await cache_delete_pattern(f"product_analytics:{product.id}:*")
+    await cache_delete_pattern(f"product_history:{product.id}:*")
+
+    geo = _extract_geo_info(product.specs_json)
+    return {
+        "status": "updated",
+        "product_id": product.id,
+        "current_price": float(product.current_price),
+        "original_price": float(product.original_price) if product.original_price is not None else None,
+        "in_stock": bool(product.in_stock),
+        **geo,
+    }
+
+
 @router.get("/tracked", response_model=PaginatedTrackedListOut)
 async def list_tracked_products(
     page: int = Query(default=1, ge=1),
     page_size: int = Query(default=12, ge=1, le=50),
     search: Optional[str] = Query(default=None),
+    marketplace_code: Optional[str] = Query(default=None),
     only_fake_discounts: bool = Query(default=False),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> PaginatedTrackedListOut:
     """
-    Просмотр списка отслеживаемых товаров через SQLAlchemy ORM с пагинацией и фильтрацией.
+    Просмотр списка отслеживаемых товаров через SQLAlchemy ORM с пагинацией и фильтрацией по маркетплейсу.
     """
     stmt = (
         select(UserTrackedProduct)
         .join(Product, UserTrackedProduct.product_id == Product.id)
+        .join(Marketplace, Product.marketplace_id == Marketplace.id)
         .where(
             UserTrackedProduct.user_id == current_user.id,
             UserTrackedProduct.is_active.is_(True),
         )
     )
+
+    if marketplace_code and marketplace_code.strip() in ("wb", "ozon"):
+        stmt = stmt.where(Marketplace.code == marketplace_code.strip())
 
     if search and search.strip():
         q = f"%{search.strip()}%"
@@ -356,13 +484,17 @@ async def list_tracked_products(
 
 @router.get("/catalog", response_model=list[dict])
 async def list_global_catalog(
+    marketplace_code: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
     """
-    Возвращает каталог всех товаров, добавленных в систему, через модели SQLAlchemy.
+    Возвращает каталог всех товаров, добавленных в систему, с возможностью фильтрации по маркетплейсу.
     """
-    res = await db.execute(select(Product).order_by(Product.created_at.desc()))
+    stmt = select(Product).join(Marketplace, Product.marketplace_id == Marketplace.id)
+    if marketplace_code and marketplace_code.strip() in ("wb", "ozon"):
+        stmt = stmt.where(Marketplace.code == marketplace_code.strip())
+    res = await db.execute(stmt.order_by(Product.created_at.desc()))
     products = res.scalars().all()
 
     my_tracked_res = await db.execute(
@@ -375,6 +507,7 @@ async def list_global_catalog(
 
     out = []
     for p in products:
+        geo = _extract_geo_info(p.specs_json)
         out.append(
             {
                 "id": p.id,
@@ -399,6 +532,7 @@ async def list_global_catalog(
                 "marketplace_name": p.marketplace.name,
                 "category_name": p.category.name if p.category else None,
                 "is_tracked_by_me": p.id in my_tracked_ids,
+                **geo,
             }
         )
     return out
@@ -423,6 +557,7 @@ async def get_product_detail(
         )
     )
     utp = utp_res.scalar_one_or_none()
+    geo = _extract_geo_info(p.specs_json)
 
     return {
         "id": p.id,
@@ -452,6 +587,7 @@ async def get_product_detail(
         "notify_on_restock": utp.notify_on_restock if utp else True,
         "custom_note": utp.custom_note if utp else None,
         "tracking_active": bool(utp.is_active) if utp else False,
+        **geo,
     }
 
 
@@ -484,8 +620,39 @@ async def update_tracking_parameters(
     if payload.custom_note is not None:
         link.custom_note = payload.custom_note
 
+    if payload.region_code:
+        product = link.product
+        scraped = await AntiBotMarketplaceScraper.scrape_product(
+            product.marketplace.code,
+            product.article,
+            source_url=product.url,
+            fallback_title=product.title,
+            region_code=payload.region_code,
+        )
+        if scraped.http_status == 200:
+            product.specs_json = scraped.specs
+            await db.execute(
+                text(
+                    """
+                    CALL sp_record_scraped_snapshot(
+                        :p_product_id, :p_new_price, :p_original_price, :p_in_stock,
+                        200, :p_response_time_ms, :p_user_agent, 'high_priority', NULL
+                    )
+                    """
+                ),
+                {
+                    "p_product_id": product.id,
+                    "p_new_price": scraped.current_price,
+                    "p_original_price": scraped.original_price,
+                    "p_in_stock": scraped.in_stock,
+                    "p_response_time_ms": scraped.response_time_ms,
+                    "p_user_agent": scraped.user_agent,
+                },
+            )
+
     await db.commit()
     await db.refresh(link)
+    await db.refresh(link.product)
     return _orm_to_tracked_item(link)
 
 

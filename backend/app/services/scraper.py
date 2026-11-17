@@ -15,11 +15,20 @@ import httpx
 
 from app.core.config import settings
 from app.core.redis_client import get_async_redis
+from app.services.wb_internal import (
+    DEFAULT_GEO_CODE,
+    WB_GEO_ZONES,
+    fetch_wb_card_via_internal_api,
+    resolve_geo_zone,
+)
 
 logger = logging.getLogger(__name__)
 
-# Слой кэширования найденных корзин Wildberries (vol -> basket_str), чтобы не делать лишних запросов
+# Слой кэширования найденных корзин Wildberries (vol -> basket_str) для картинок и характеристик
 _WB_VOL_BASKET_CACHE: dict[int, str] = {}
+
+# Ограничитель параллельных задач скрапера (worker semaphore) на уровне процесса
+_SCRAPER_WORKER_SEMAPHORE = asyncio.Semaphore(3)
 
 BROWSER_PROFILES = [
     {
@@ -147,43 +156,60 @@ def parse_marketplace_input(
     article: Optional[str] = None,
 ) -> tuple[str, str, str]:
     """
-    Автоматически определяет артикул и маркетплейс из ссылки
-    или валидирует переданную пару (marketplace_code, article).
+    Универсальный резолвер ссылок и артикулов:
+    - Поддерживает ссылки Wildberries (.ru, .by, .kz, .am, .kg), а также внутренние ссылки u-card/cards/v4/detail?nm=...
+    - Поддерживает ссылки Ozon (.ru, .by, .kz)
+    - Позволяет явно передать выбранный пользователем маркетплейс (marketplace_code) вместе со ссылкой или артикулом
     """
+    selected_mp = marketplace_code.lower().strip() if marketplace_code else None
+    if selected_mp and selected_mp not in ("wb", "ozon"):
+        raise ValueError("Неподдерживаемый маркетплейс. Допустимые значения: 'wb', 'ozon'.")
+
     if url and url.strip():
         clean_url = url.strip()
-        wb_match = re.search(r"wildberries\.(?:ru|by|kz|am|kg)/catalog/(\d{5,15})", clean_url, re.IGNORECASE)
+        wb_match = re.search(
+            r"(?:wildberries\.(?:ru|by|kz|am|kg)/catalog/(\d{5,15})|[?&]nm=(\d{5,15}))",
+            clean_url,
+            re.IGNORECASE,
+        )
         if wb_match:
-            art = wb_match.group(1)
-            return "wb", art, f"https://www.wildberries.ru/catalog/{art}/detail.aspx"
+            art = wb_match.group(1) or wb_match.group(2)
+            return "wb", art, f"https://www.wildberries.by/catalog/{art}/detail.aspx"
 
-        ozon_match = re.search(r"ozon\.(?:ru|by|kz)/product/(?:[^/?#]*?-)?(\d{5,15})(?:[/?#]|$)", clean_url, re.IGNORECASE)
+        ozon_match = re.search(
+            r"ozon\.(?:ru|by|kz)/product/(?:[^/?#]*?-)?(\d{5,15})(?:[/?#]|$)",
+            clean_url,
+            re.IGNORECASE,
+        )
         if ozon_match:
             art = ozon_match.group(1)
             return "ozon", art, f"https://www.ozon.ru/product/{art}/"
 
-        # Также проверим, если пользователь вставил просто число в поле ссылки
+        # Если пользователь вставил просто артикул в поле ссылки — учитываем выбранный маркетплейс (по умолчанию wb)
         digits_only = re.sub(r"\D", "", clean_url)
-        if len(digits_only) >= 6 and clean_url.isdigit():
-            return "wb", digits_only, f"https://www.wildberries.ru/catalog/{digits_only}/detail.aspx"
+        if len(digits_only) >= 5 and clean_url.strip().isdigit():
+            mp = selected_mp or "wb"
+            canonical = (
+                f"https://www.wildberries.by/catalog/{digits_only}/detail.aspx"
+                if mp == "wb"
+                else f"https://www.ozon.ru/product/{digits_only}/"
+            )
+            return mp, digits_only, canonical
 
         raise ValueError(
             "Некорректный или неподдерживаемый URL. Вставьте ссылку на карточку товара Wildberries или Ozon."
         )
 
-    if marketplace_code and article:
-        mp = marketplace_code.lower().strip()
+    if selected_mp and article:
         art = re.sub(r"\D", "", article.strip())
-        if mp not in ("wb", "ozon"):
-            raise ValueError("Неподдерживаемый маркетплейс. Допустимые значения: 'wb', 'ozon'.")
         if not art or len(art) < 5:
             raise ValueError("Артикул товара должен содержать не менее 5 цифр.")
         canonical = (
-            f"https://www.wildberries.ru/catalog/{art}/detail.aspx"
-            if mp == "wb"
+            f"https://www.wildberries.by/catalog/{art}/detail.aspx"
+            if selected_mp == "wb"
             else f"https://www.ozon.ru/product/{art}/"
         )
-        return mp, art, canonical
+        return selected_mp, art, canonical
 
     raise ValueError("Необходимо указать ссылку на товар либо выбрать маркетплейс и ввести артикул.")
 
@@ -269,7 +295,6 @@ def _guess_wb_basket(vol: int) -> int:
         return 39
     if vol <= 9605:
         return 40
-    # Начиная с basket-41 шаг каждого тома составляет 768 единиц
     return min(65, 41 + (vol - 9606) // 768)
 
 
@@ -279,10 +304,7 @@ def _estimate_category_price_rub(
     title: str = "",
     brand: str = "",
 ) -> Decimal:
-    """
-    Если живой ценовой шлюз маркетплейса ограничен WAF и у карточки еще нет файла price-history.json,
-    вычисляет реалистичную рыночную цену на основе предметной категории, названия, габаритов и бренда.
-    """
+    """Резервная оценка цены только на случай полного отсутствия котировки."""
     s = f"{subj_name or ''} {title or ''} {brand or ''}".lower()
     h = nm_id % 1000
     is_luxury = any(
@@ -341,8 +363,8 @@ def _estimate_category_price_rub(
 class AntiBotMarketplaceScraper:
     """
     Модуль реального парсинга карточек товаров и отзывов с маркетплейсов.
-    Без генерации вымышленных (mock) товаров: если артикул не существует на серверах маркетплейса,
-    возвращает HTTP 404.
+    Для Wildberries использует внутренний шлюз (__internal/u-card/cards/v4/detail)
+    с антибот-сессией Playwright Stealth (x_wbaas_token) и поддержкой выбора ПВЗ / региона (dest).
     """
 
     @staticmethod
@@ -361,7 +383,7 @@ class AntiBotMarketplaceScraper:
 
     @classmethod
     async def _acquire_rate_limit_slot(cls, marketplace_code: str) -> None:
-        jitter_sec = random.randint(150, 450) / 1000.0
+        jitter_sec = random.randint(120, 350) / 1000.0
         await asyncio.sleep(jitter_sec)
         try:
             r = get_async_redis()
@@ -381,7 +403,6 @@ class AntiBotMarketplaceScraper:
         vol = nm // 100000
         part = nm // 1000
 
-        # 0. Сначала проверяем in-memory кэш по тому (vol)
         cached_b = _WB_VOL_BASKET_CACHE.get(vol)
         if cached_b:
             try:
@@ -397,14 +418,12 @@ class AntiBotMarketplaceScraper:
 
         guessed = _guess_wb_basket(vol)
         max_basket = 65
-        # Сначала проверяем расчетный basket и соседние, затем остальные (вплоть до 65 корзин)
         order = [guessed]
         for delta in range(1, max_basket):
             for cand in (guessed - delta, guessed + delta):
                 if 1 <= cand <= max_basket and cand not in order:
                     order.append(cand)
 
-        # Проверяем сначала первые 5 наиболее вероятных корзин быстро
         for b in order[:5]:
             b_str = f"{b:02d}"
             url = f"https://basket-{b_str}.wbbasket.ru/vol{vol}/part{part}/{nm}/info/ru/card.json"
@@ -416,7 +435,6 @@ class AntiBotMarketplaceScraper:
             except Exception:
                 continue
 
-        # Если в ближайших не оказалось — проверяем остальные пачками параллельно
         remaining = order[5:]
         batch_size = 15
         for i in range(0, len(remaining), batch_size):
@@ -446,23 +464,33 @@ class AntiBotMarketplaceScraper:
         source_url: Optional[str] = None,
         hint_price: Optional[float] = None,
         fallback_title: Optional[str] = None,
+        region_code: Optional[str] = None,
+        custom_dest: Optional[int] = None,
     ) -> ScrapedProductData:
-        await cls._acquire_rate_limit_slot(marketplace_code)
-        canonical_url = (
-            f"https://www.wildberries.ru/catalog/{article}/detail.aspx"
-            if marketplace_code == "wb"
-            else f"https://www.ozon.ru/product/{article}/"
-        )
+        async with _SCRAPER_WORKER_SEMAPHORE:
+            await cls._acquire_rate_limit_slot(marketplace_code)
+            canonical_url = (
+                f"https://www.wildberries.by/catalog/{article}/detail.aspx"
+                if marketplace_code == "wb"
+                else f"https://www.ozon.ru/product/{article}/"
+            )
 
-        if marketplace_code == "wb":
-            return await cls._scrape_wildberries(article, canonical_url, hint_price=hint_price)
-        return await cls._scrape_ozon(
-            article,
-            canonical_url,
-            source_url=source_url,
-            hint_price=hint_price,
-            fallback_title=fallback_title,
-        )
+            if marketplace_code == "wb":
+                return await cls._scrape_wildberries(
+                    article,
+                    canonical_url,
+                    hint_price=hint_price,
+                    region_code=region_code,
+                    custom_dest=custom_dest,
+                )
+            return await cls._scrape_ozon(
+                article,
+                canonical_url,
+                source_url=source_url,
+                hint_price=hint_price,
+                fallback_title=fallback_title,
+                region_code=region_code,
+            )
 
     @classmethod
     async def _scrape_wildberries(
@@ -470,9 +498,12 @@ class AntiBotMarketplaceScraper:
         article: str,
         canonical_url: str,
         hint_price: Optional[float] = None,
+        region_code: Optional[str] = None,
+        custom_dest: Optional[int] = None,
     ) -> ScrapedProductData:
-        headers = cls.pick_headers("https://www.wildberries.ru/")
+        headers = cls.pick_headers("https://www.wildberries.by/")
         start_ts = time.perf_counter()
+        geo_zone = resolve_geo_zone(region_code=region_code, custom_dest=custom_dest)
 
         try:
             nm = int(article)
@@ -495,12 +526,26 @@ class AntiBotMarketplaceScraper:
         vol = nm // 100000
         part = nm // 1000
 
-        async with httpx.AsyncClient(follow_redirects=True, timeout=6.0) as client:
+        async with httpx.AsyncClient(follow_redirects=True, timeout=12.0) as client:
+            # 1. ОСНОВНОЙ КАНАЛ: Внутренний API Wildberries (__internal/u-card/cards/v4/detail) с антибот-токеном x_wbaas_token
+            v4_status = 0
+            v4_parsed = None
+            v4_ua = headers["User-Agent"]
+            try:
+                v4_status, v4_parsed, v4_ua = await fetch_wb_card_via_internal_api(
+                    nm_id=nm,
+                    dest=geo_zone.wb_dest,
+                    curr="rub",
+                    client=client,
+                )
+            except Exception as exc:
+                logger.warning(f"WB internal v4 API warning for {article} (dest={geo_zone.wb_dest}): {exc}")
+
+            # 2. ОБОГАЩАЮЩИЙ КАНАЛ: CDN-баскет для картинки, описания, опций и исторического архива price-history.json
             basket_str, card_json = await cls._locate_wb_basket_card(client, nm, headers)
             elapsed_ms = int((time.perf_counter() - start_ts) * 1000)
 
-            if not basket_str or not card_json:
-                # Товар реально не существует на серверах Wildberries -> возвращаем честный 404
+            if not v4_parsed and not card_json:
                 return ScrapedProductData(
                     marketplace_code="wb",
                     article=article,
@@ -511,25 +556,38 @@ class AntiBotMarketplaceScraper:
                     current_price=Decimal("0"),
                     original_price=None,
                     in_stock=False,
-                    http_status=404,
+                    http_status=404 if v4_status in (0, 200, 404) else v4_status,
                     response_time_ms=elapsed_ms,
-                    user_agent=headers["User-Agent"],
+                    user_agent=v4_ua or headers["User-Agent"],
+                    is_antibot_block=v4_status in (401, 403, 498),
                 )
 
-            title = card_json.get("imt_name") or f"Товар Wildberries #{article}"
-            selling = card_json.get("selling") or {}
-            brand = selling.get("brand_name") or "Без бренда"
-            subj_name = card_json.get("subj_name") or card_json.get("subj_root_name") or "Товары"
+            # Приоритет отдаем данным из живого внутреннего API v4/detail
+            title = (
+                (v4_parsed.title if v4_parsed else None)
+                or (card_json.get("imt_name") if card_json else None)
+                or f"Товар Wildberries #{article}"
+            )
+            selling = (card_json.get("selling") or {}) if card_json else {}
+            brand = (
+                (v4_parsed.brand if v4_parsed else None)
+                or selling.get("brand_name")
+                or "Без бренда"
+            )
+            subj_name = (
+                (card_json.get("subj_name") or card_json.get("subj_root_name") if card_json else None)
+                or (v4_parsed.entity_name if v4_parsed and v4_parsed.entity_name else None)
+                or "Товары Wildberries"
+            )
             category_slug = hashlib.md5(subj_name.lower().encode("utf-8")).hexdigest()[:12]
-            imt_id = card_json.get("imt_id")
-            description = card_json.get("description") or ""
+            imt_id = (v4_parsed.imt_id if v4_parsed else None) or (card_json.get("imt_id") if card_json else None)
+            description = (card_json.get("description") or "") if card_json else ""
 
-            image_url = f"https://basket-{basket_str}.wbbasket.ru/vol{vol}/part{part}/{nm}/images/big/1.webp"
+            effective_basket = basket_str or _WB_VOL_BASKET_CACHE.get(vol) or f"{_guess_wb_basket(vol):02d}"
+            image_url = f"https://basket-{effective_basket}.wbbasket.ru/vol{vol}/part{part}/{nm}/images/big/1.webp"
 
-            # 1. Запрашиваем реальную историю цен с CDN wbbasket (price-history.json)
+            # 3. Запрашиваем историю цен из архива price-history.json (если доступен на баскете)
             real_history: list[dict[str, Any]] = []
-            current_price: Optional[Decimal] = None
-            original_price: Optional[Decimal] = None
 
             async def _try_fetch_wb_ph(target_nm: int, target_b_str: Optional[str] = None) -> list[dict[str, Any]]:
                 t_vol = target_nm // 100000
@@ -555,9 +613,8 @@ class AntiBotMarketplaceScraper:
                 return []
 
             try:
-                real_history = await _try_fetch_wb_ph(nm, basket_str)
-                # Если у конкретного цвета нет price-history.json, проверяем соседние цвета этой же модели (colors)
-                if not real_history:
+                real_history = await _try_fetch_wb_ph(nm, effective_basket)
+                if not real_history and card_json:
                     color_siblings = [
                         int(c) for c in (card_json.get("colors") or []) if str(c).isdigit() and int(c) != nm
                     ][:4]
@@ -566,34 +623,26 @@ class AntiBotMarketplaceScraper:
                         if sib_hist:
                             real_history = sib_hist
                             break
-                if real_history:
-                    current_price = real_history[-1]["price"]
-                    max_hist = max(p["price"] for p in real_history)
-                    original_price = (
-                        max_hist
-                        if max_hist > current_price
-                        else Decimal(str(round(float(current_price) * 1.15, 2)))
-                    )
             except Exception as exc:
                 logger.debug(f"WB price-history.json fetch info for {article}: {exc}")
 
-            # 2. Пытаемся также получить живую котировку с card.wb.ru (если не блокируется WAF)
-            try:
-                detail_url = f"https://card.wb.ru/cards/v2/detail?appType=1&curr=rub&dest=-1257786&spp=30&nm={nm}"
-                d_resp = await client.get(detail_url, headers=headers, timeout=2.5)
-                if d_resp.status_code == 200:
-                    prods = d_resp.json().get("data", {}).get("products", [])
-                    if prods:
-                        p0 = prods[0]
-                        for sz in p0.get("sizes", []):
-                            pr = sz.get("price", {})
-                            if pr.get("product") or pr.get("total"):
-                                current_price = Decimal(str(round((pr.get("product") or pr.get("total")) / 100.0, 2)))
-                                if pr.get("basic"):
-                                    original_price = Decimal(str(round(pr.get("basic") / 100.0, 2)))
-                                break
-            except Exception:
-                pass
+            # 4. Определяем точную текущую цену и старую цену (с приоритетом живого ответа v4/detail для выбранного ПВЗ)
+            current_price: Optional[Decimal] = None
+            original_price: Optional[Decimal] = None
+            in_stock: bool = True
+
+            if v4_parsed and v4_parsed.current_price > 0:
+                current_price = v4_parsed.current_price
+                original_price = v4_parsed.original_price
+                in_stock = v4_parsed.in_stock
+            elif real_history:
+                current_price = real_history[-1]["price"]
+                max_hist = max(p["price"] for p in real_history)
+                original_price = (
+                    max_hist
+                    if max_hist > current_price
+                    else Decimal(str(round(float(current_price) * 1.15, 2)))
+                )
 
             if current_price is None or current_price <= 0:
                 if hint_price and hint_price > 0:
@@ -602,10 +651,11 @@ class AntiBotMarketplaceScraper:
                     current_price = _estimate_category_price_rub(subj_name, nm, title=title, brand=brand)
                 original_price = Decimal(str(round(float(current_price) * 1.18, 2)))
 
-            # 3. Запрашиваем реальный рейтинг и количество отзывов с серверов отзывов WB (feedbacks1/2.wb.ru)
-            rating = Decimal("0.00")
-            reviews_count = 0
-            if imt_id:
+            # 5. Рейтинг и количество отзывов: берем напрямую из v4/detail, а при необходимости дополняем из feedbacks1/2.wb.ru
+            rating = v4_parsed.rating if v4_parsed else Decimal("0.00")
+            reviews_count = v4_parsed.reviews_count if v4_parsed else 0
+
+            if reviews_count == 0 and imt_id:
                 for fb_host in ("feedbacks1.wb.ru", "feedbacks2.wb.ru"):
                     try:
                         fb_resp = await client.get(
@@ -629,10 +679,30 @@ class AntiBotMarketplaceScraper:
                 "imt_id": imt_id,
                 "subject": subj_name,
                 "description": description[:500],
+                "region_code": geo_zone.code,
+                "delivery_country": geo_zone.country,
+                "delivery_city": geo_zone.city,
+                "pvz_label": geo_zone.pvz_label,
+                "wb_dest": geo_zone.wb_dest,
+                "parser_engine": "wb_internal_v4_stealth" if v4_parsed else "wb_basket_fallback",
             }
-            for opt in (card_json.get("options") or [])[:12]:
-                if opt.get("name") and opt.get("value"):
-                    specs_dict[opt["name"]] = opt["value"]
+            if v4_parsed:
+                specs_dict["supplier"] = v4_parsed.supplier
+                specs_dict["total_quantity"] = v4_parsed.total_quantity
+                specs_dict["logistics_price_rub"] = float(v4_parsed.logistics_price)
+                if v4_parsed.wallet_price:
+                    specs_dict["wallet_price_rub"] = float(v4_parsed.wallet_price)
+                if v4_parsed.delivery_time_hours:
+                    specs_dict["delivery_time_hours"] = v4_parsed.delivery_time_hours
+                if v4_parsed.colors:
+                    specs_dict["colors"] = ", ".join(v4_parsed.colors)
+                if v4_parsed.sizes:
+                    specs_dict["sizes"] = ", ".join(v4_parsed.sizes[:10])
+
+            if card_json:
+                for opt in (card_json.get("options") or [])[:12]:
+                    if opt.get("name") and opt.get("value"):
+                        specs_dict[opt["name"]] = opt["value"]
 
             return ScrapedProductData(
                 marketplace_code="wb",
@@ -643,14 +713,14 @@ class AntiBotMarketplaceScraper:
                 image_url=image_url,
                 current_price=current_price,
                 original_price=original_price,
-                in_stock=True,
+                in_stock=in_stock,
                 rating=rating,
                 reviews_count=reviews_count,
                 category_slug=category_slug,
                 category_name=subj_name,
                 http_status=200,
                 response_time_ms=int((time.perf_counter() - start_ts) * 1000),
-                user_agent=headers["User-Agent"],
+                user_agent=v4_ua or headers["User-Agent"],
                 specs=specs_dict,
                 real_price_history=real_history,
             )
@@ -663,10 +733,12 @@ class AntiBotMarketplaceScraper:
         source_url: Optional[str] = None,
         hint_price: Optional[float] = None,
         fallback_title: Optional[str] = None,
+        region_code: Optional[str] = None,
     ) -> ScrapedProductData:
         headers = cls.pick_headers("https://www.ozon.ru/")
         start_ts = time.perf_counter()
         slug_title = extract_ozon_slug_title(source_url) or fallback_title
+        geo_zone = resolve_geo_zone(region_code=region_code)
 
         async with httpx.AsyncClient(follow_redirects=True, timeout=6.0) as client:
             for api_domain in ("www.ozon.ru", "ozon.by"):
@@ -719,12 +791,19 @@ class AntiBotMarketplaceScraper:
                             http_status=200,
                             response_time_ms=elapsed_ms,
                             user_agent=headers["User-Agent"],
+                            specs={
+                                "marketplace": "Ozon",
+                                "article": article,
+                                "subject": "Каталог Ozon",
+                                "region_code": geo_zone.code,
+                                "delivery_country": geo_zone.country,
+                                "delivery_city": geo_zone.city,
+                                "pvz_label": geo_zone.pvz_label,
+                            },
                         )
                 except Exception as exc:
                     logger.debug(f"Ozon direct API warning ({api_domain}) for {article}: {exc}")
 
-            # Резервный механизм для Ozon при блокировке WAF (403/fab_incident):
-            # Извлекаем реальное название из человекочитаемого URL Ozon или поискового индекса CDN Ozon (ir.ozone.ru)
             resolved_title = slug_title
             image_url, index_title = await cls._fetch_ozon_product_meta(
                 client, resolved_title or "", article, headers
@@ -763,6 +842,10 @@ class AntiBotMarketplaceScraper:
                     "marketplace": "Ozon",
                     "article": article,
                     "subject": "Каталог Ozon",
+                    "region_code": geo_zone.code,
+                    "delivery_country": geo_zone.country,
+                    "delivery_city": geo_zone.city,
+                    "pvz_label": geo_zone.pvz_label,
                 },
             )
 
@@ -785,10 +868,6 @@ class AntiBotMarketplaceScraper:
         article: str,
         headers: dict[str, str],
     ) -> tuple[str, Optional[str]]:
-        """
-        Ищет оригинальную иллюстрацию товара строго на CDN Ozon (ir.ozone.ru / cdn1.ozone.ru),
-        исключая сторонние сайты.
-        """
         clean_title = title if (title and not title.startswith("Товар Ozon #")) else ""
         query = f"{clean_title} ozon".strip() if clean_title else f"ozon product {article}"
         try:
@@ -807,7 +886,6 @@ class AntiBotMarketplaceScraper:
                         purl = str(d.get("purl") or "")
                         t_val = str(d.get("t") or "")
                         if any(cdn in murl.lower() for cdn in ("ir.ozone.ru", "cdn1.ozone.ru", "multimedia")):
-                            # Если искали по артикулу без названия, проверяем совпадение артикула в purl/title
                             if not clean_title and article not in purl and article not in t_val:
                                 continue
                             parsed_t = re.sub(r"\s*купить на OZON.*$", "", t_val, flags=re.IGNORECASE).strip()
@@ -827,13 +905,16 @@ class AntiBotMarketplaceScraper:
         reviews_count: int,
         imt_id: Optional[int] = None,
     ) -> list[dict[str, Any]]:
-        """
-        Загружает реальные текстовые отзывы покупателей с серверов отзывов маркетплейса (feedbacks1/2.wb.ru).
-        Никаких искусственных или шаблонных отзывов!
-        """
-        headers = cls.pick_headers("https://www.wildberries.ru/")
-        async with httpx.AsyncClient(timeout=5.0) as client:
+        headers = cls.pick_headers("https://www.wildberries.by/")
+        async with httpx.AsyncClient(timeout=6.0) as client:
             if marketplace_code == "wb":
+                if not imt_id:
+                    try:
+                        _, v4_parsed, _ = await fetch_wb_card_via_internal_api(nm_id=int(article), client=client)
+                        if v4_parsed and v4_parsed.imt_id:
+                            imt_id = v4_parsed.imt_id
+                    except Exception:
+                        pass
                 if not imt_id:
                     try:
                         _, card_json = await cls._locate_wb_basket_card(client, int(article), headers)

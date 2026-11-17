@@ -8,9 +8,22 @@ class TrackProductRequest(BaseModel):
     url: Optional[str] = Field(default=None, description="Прямая ссылка на товар Wildberries или Ozon")
     marketplace_code: Optional[str] = Field(default=None, description="'wb' или 'ozon', если не передан url")
     article: Optional[str] = Field(default=None, description="Артикул товара, если не передан url")
+    region_code: Optional[str] = Field(
+        default="by_minsk",
+        description="Код гео-зоны / ПВЗ для точного расчета цены и логистики (например: by_minsk, ru_moscow)",
+    )
+    custom_dest: Optional[int] = Field(
+        default=None,
+        description="Произвольный код ПВЗ/региона Wildberries (dest), если выбран нестандартный пункт выдачи",
+    )
     target_price: Optional[float] = Field(default=None, ge=0, description="Желаемая целевая цена для алерта")
     notify_on_restock: bool = True
     custom_note: Optional[str] = Field(default=None, max_length=255)
+
+
+class ChangeRegionRequest(BaseModel):
+    region_code: Optional[str] = Field(default="by_minsk")
+    custom_dest: Optional[int] = Field(default=None)
 
 
 class UpdateTrackingRequest(BaseModel):
@@ -18,6 +31,7 @@ class UpdateTrackingRequest(BaseModel):
     notify_on_restock: Optional[bool] = None
     is_active: Optional[bool] = None
     custom_note: Optional[str] = Field(default=None, max_length=255)
+    region_code: Optional[str] = Field(default=None, description="Новый код ПВЗ/города для пересчета цены")
 
 
 class TrackedProductItemOut(BaseModel):
@@ -46,6 +60,11 @@ class TrackedProductItemOut(BaseModel):
     tracking_active: bool
     notify_on_restock: bool
     custom_note: Optional[str] = None
+    region_code: Optional[str] = "by_minsk"
+    pvz_label: Optional[str] = None
+    delivery_city: Optional[str] = None
+    delivery_country: Optional[str] = None
+    wb_dest: Optional[int] = None
     last_parsed_at: Optional[datetime] = None
     tracked_since: datetime
 

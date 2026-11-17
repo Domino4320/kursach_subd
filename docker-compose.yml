@@ -55,7 +55,7 @@ services:
     restart: unless-stopped
     env_file:
       - .env.example
-    command: celery -A app.worker.celery_app worker -Q high_priority,default --loglevel=info --concurrency=2
+    command: sh -c "xvfb-run -a celery -A app.worker.celery_app worker -Q high_priority,default --loglevel=info --concurrency=2"
     depends_on:
       postgres:
         condition: service_healthy

@@ -72,7 +72,10 @@
 
           <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
             <div>
-              <div class="text-xs text-slate-400">Актуальная стоимость</div>
+              <div class="text-xs text-slate-400">
+                Актуальная стоимость
+                <span v-if="product.delivery_city">({{ product.delivery_country }}, {{ product.delivery_city }})</span>
+              </div>
               <div class="text-3xl font-bold text-slate-900 dark:text-white mt-0.5">
                 {{ formatRub(product.current_price) }}
                 <span v-if="product.original_price" class="text-sm text-slate-400 line-through font-normal ml-2">
@@ -82,6 +85,19 @@
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
+              <div class="flex items-center gap-1.5">
+                <select
+                  v-model="selectedRegion"
+                  @change="handleRegionChange"
+                  :disabled="updatingRegion"
+                  class="input-field !py-1.5 !text-xs min-w-[210px]"
+                  title="Выберите ПВЗ / город доставки для пересчета цены"
+                >
+                  <option v-for="reg in regionsList" :key="reg.code" :value="reg.code">
+                    📍 {{ reg.country }} — {{ reg.city }}
+                  </option>
+                </select>
+              </div>
               <a :href="product.url" target="_blank" rel="noopener" class="btn-primary !text-xs">
                 Открыть на {{ product.marketplace_name }} ↗
               </a>
@@ -386,6 +402,25 @@ const product = ref(null)
 const analytics = ref(null)
 const historyPoints = ref([])
 
+const selectedRegion = ref('by_minsk')
+const updatingRegion = ref(false)
+const regionsList = ref([
+  { code: 'by_minsk', country: 'Беларусь', city: 'Минск' },
+  { code: 'by_brest', country: 'Беларусь', city: 'Брест' },
+  { code: 'by_grodno', country: 'Беларусь', city: 'Гродно' },
+  { code: 'by_gomel', country: 'Беларусь', city: 'Гомель' },
+  { code: 'by_vitebsk', country: 'Беларусь', city: 'Витебск' },
+  { code: 'by_mogilev', country: 'Беларусь', city: 'Могилёв' },
+  { code: 'ru_moscow', country: 'Россия', city: 'Москва' },
+  { code: 'ru_spb', country: 'Россия', city: 'Санкт-Петербург' },
+  { code: 'ru_kazan', country: 'Россия', city: 'Казань' },
+  { code: 'ru_ekb', country: 'Россия', city: 'Екатеринбург' },
+  { code: 'ru_novosibirsk', country: 'Россия', city: 'Новосибирск' },
+  { code: 'ru_krasnodar', country: 'Россия', city: 'Краснодар' },
+  { code: 'kz_almaty', country: 'Казахстан', city: 'Алматы' },
+  { code: 'kz_astana', country: 'Казахстан', city: 'Астана' },
+])
+
 const loadingForecast = ref(false)
 const forecast = ref(null)
 const forecastError = ref('')
@@ -411,16 +446,35 @@ const loadCoreData = async () => {
   forecast.value = null
   aiSummary.value = null
   try {
-    const [detailRes, basicRes, histRes] = await Promise.all([
+    const [detailRes, basicRes, histRes, regRes] = await Promise.all([
       api.get(`/products/${pid}/detail`),
       api.get(`/analytics/${pid}/basic`, { params: { days: periodDays.value } }),
       api.get(`/analytics/${pid}/history`, { params: { days: periodDays.value } }),
+      api.get('/products/regions').catch(() => ({ data: [] })),
     ])
+    if (Array.isArray(regRes.data) && regRes.data.length > 0) {
+      regionsList.value = regRes.data
+    }
     product.value = detailRes.data
+    selectedRegion.value = detailRes.data.region_code || 'by_minsk'
     analytics.value = basicRes.data
     historyPoints.value = histRes.data.points
   } finally {
     loading.value = false
+  }
+}
+
+const handleRegionChange = async () => {
+  if (!product.value) return
+  updatingRegion.value = true
+  try {
+    localStorage.setItem('pulseprice_region_code', selectedRegion.value)
+    await api.post(`/products/${product.value.id}/region`, {
+      region_code: selectedRegion.value,
+    })
+    await loadCoreData()
+  } finally {
+    updatingRegion.value = false
   }
 }
 

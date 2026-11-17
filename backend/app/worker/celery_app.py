@@ -112,7 +112,7 @@ def scrape_single_product_task(
     """
     with SyncSessionLocal() as db:
         old_row = db.execute(
-            text("SELECT current_price, in_stock, url, title FROM products WHERE id = :pid"),
+            text("SELECT current_price, in_stock, url, title, specs_json FROM products WHERE id = :pid"),
             {"pid": product_id},
         ).fetchone()
         if not old_row:
@@ -122,6 +122,9 @@ def scrape_single_product_task(
         old_in_stock = bool(old_row[1])
         saved_url = str(old_row[2]) if old_row[2] else None
         saved_title = str(old_row[3]) if old_row[3] else None
+        saved_specs = old_row[4] if isinstance(old_row[4], dict) else {}
+        saved_region = saved_specs.get("region_code")
+        saved_dest = saved_specs.get("wb_dest") if saved_region == "custom" else None
 
     try:
         scraped = asyncio.run(
@@ -130,6 +133,8 @@ def scrape_single_product_task(
                 article,
                 source_url=saved_url,
                 fallback_title=saved_title,
+                region_code=saved_region,
+                custom_dest=saved_dest,
             )
         )
     except Exception as exc:

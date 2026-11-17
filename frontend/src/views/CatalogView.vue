@@ -7,9 +7,20 @@
           Все карточки товаров, которые были спарсены с маркетплейсов и доступны для отслеживания
         </p>
       </div>
-      <router-link to="/app/dashboard" class="btn-primary !text-xs">
-        + Добавить новый товар по ссылке
-      </router-link>
+      <div class="flex flex-wrap items-center gap-3">
+        <select
+          v-model="selectedMarketplace"
+          @change="fetchCatalog"
+          class="input-field !py-2 !text-xs min-w-[170px]"
+        >
+          <option value="">Все маркетплейсы</option>
+          <option value="wb">Wildberries</option>
+          <option value="ozon">Ozon</option>
+        </select>
+        <router-link to="/app/dashboard" class="btn-primary !text-xs">
+          + Добавить новый товар
+        </router-link>
+      </div>
     </div>
 
     <div v-if="loading" class="saas-card p-12 text-center text-sm text-slate-500">
@@ -52,6 +63,9 @@
               {{ p.title }}
             </router-link>
             <div class="text-xs text-slate-500 mt-1">{{ p.brand }} • ★ {{ p.rating }} ({{ p.reviews_count }})</div>
+            <div v-if="p.delivery_city" class="text-[11px] text-slate-400 mt-0.5 truncate">
+              📍 ПВЗ: {{ p.delivery_country ? `${p.delivery_country}, ` : '' }}{{ p.delivery_city }}
+            </div>
             <div class="text-lg font-bold text-slate-900 dark:text-white mt-2">
               {{ formatRub(p.current_price) }}
             </div>
@@ -91,6 +105,7 @@ import { useAuthStore } from '../stores/auth'
 const auth = useAuthStore()
 const loading = ref(true)
 const catalog = ref([])
+const selectedMarketplace = ref('')
 
 const onImgError = (e) => {
   e.target.src = 'https://placehold.co/200x240/e2e8f0/475569?text=WB'
@@ -99,7 +114,11 @@ const onImgError = (e) => {
 const fetchCatalog = async () => {
   loading.value = true
   try {
-    const res = await api.get('/products/catalog')
+    const res = await api.get('/products/catalog', {
+      params: {
+        marketplace_code: selectedMarketplace.value || undefined,
+      },
+    })
     catalog.value = res.data
   } finally {
     loading.value = false
@@ -110,6 +129,7 @@ const quickTrack = async (p) => {
   await api.post('/products/track', {
     marketplace_code: p.marketplace_code,
     article: p.article,
+    region_code: p.region_code || localStorage.getItem('pulseprice_region_code') || 'by_minsk',
   })
   await fetchCatalog()
   await auth.fetchMe()
