@@ -39,6 +39,7 @@ from app.schemas.auth import (
     SmtpStatusOut,
     TelegramBindTokenOut,
     TelegramConfirmRequest,
+    UpdatePvzSettingsRequest,
     UserProfileOut,
     VerifyEmailRequest,
     WebhookConfigureRequest,
@@ -107,6 +108,7 @@ async def build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
         subscription_status=active_sub.status if active_sub else None,
         subscription_started_at=active_sub.started_at if active_sub else None,
         subscription_expires_at=active_sub.expires_at if active_sub else None,
+        pvz_settings=user.pvz_settings or {},
         last_active_at=user.last_active_at,
         created_at=user.created_at,
     )
@@ -536,3 +538,32 @@ async def configure_user_webhook(
         db.add(channel)
     await db.commit()
     return {"status": "ok", "webhook_url": payload.webhook_url, "is_enabled": payload.is_enabled}
+
+
+@router.put("/pvz-settings", response_model=UserProfileOut)
+async def update_user_pvz_settings(
+    payload: UpdatePvzSettingsRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> UserProfileOut:
+    """
+    Сохраняет отдельные настройки региона и ПВЗ пользователя для Wildberries и Ozon.
+    """
+    current_settings = dict(current_user.pvz_settings or {})
+    if payload.wb is not None:
+        current_settings["wb"] = {
+            "region_code": payload.wb.region_code,
+            "custom_dest": payload.wb.custom_dest,
+            "pvz_address": (payload.wb.pvz_address or "").strip(),
+        }
+    if payload.ozon is not None:
+        current_settings["ozon"] = {
+            "region_code": payload.ozon.region_code,
+            "custom_dest": payload.ozon.custom_dest,
+            "pvz_address": (payload.ozon.pvz_address or "").strip(),
+        }
+    current_user.pvz_settings = current_settings
+    current_user.updated_at = datetime.now(timezone.utc)
+    await db.commit()
+    await db.refresh(current_user)
+    return await build_user_profile(db, current_user)

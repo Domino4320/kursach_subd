@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Optional
+from typing import Any, Optional
 import re
 
 from pydantic import BaseModel, EmailStr, Field, field_validator
@@ -65,6 +65,7 @@ class UserProfileOut(BaseModel):
     subscription_status: Optional[str] = None
     subscription_started_at: Optional[datetime] = None
     subscription_expires_at: Optional[datetime] = None
+    pvz_settings: dict[str, Any] = Field(default_factory=dict)
     last_active_at: datetime
     created_at: datetime
 
@@ -122,3 +123,14 @@ class TelegramConfirmRequest(BaseModel):
 class WebhookConfigureRequest(BaseModel):
     webhook_url: str = Field(..., min_length=8, max_length=512)
     is_enabled: bool = True
+
+
+class PvzMarketplaceSetting(BaseModel):
+    region_code: str = Field(default="by_minsk", min_length=2, max_length=32)
+    custom_dest: Optional[int] = None
+    pvz_address: Optional[str] = Field(default="", max_length=512)
+
+
+class UpdatePvzSettingsRequest(BaseModel):
+    wb: Optional[PvzMarketplaceSetting] = None
+    ozon: Optional[PvzMarketplaceSetting] = None

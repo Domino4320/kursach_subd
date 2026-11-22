@@ -64,6 +64,129 @@
       </div>
     </div>
 
+    <!-- Настройки ПВЗ для Wildberries -->
+    <div class="saas-card p-6 space-y-5">
+      <div class="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Пункт выдачи заказов (ПВЗ) Wildberries</h2>
+          <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
+            Настройте свой город и конкретный адрес ПВЗ Wildberries — этот адрес используется для точного расчёта цен при добавлении новых товаров.
+          </p>
+        </div>
+        <button
+          type="button"
+          @click="savePvzSettings"
+          :disabled="savingPvz"
+          class="btn-primary text-xs py-2 px-4 shrink-0"
+        >
+          {{ savingPvz ? 'Сохранение...' : 'Сохранить ПВЗ' }}
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 gap-6">
+        <div
+          v-for="mp in ['wb']"
+          :key="mp"
+          class="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/80 dark:border-slate-800 space-y-4"
+        >
+          <div class="flex items-center justify-between gap-2">
+            <div class="flex items-center gap-2">
+              <span
+                class="px-2.5 py-0.5 rounded-full text-[11px] font-bold uppercase tracking-wide bg-purple-500/15 text-purple-700 dark:text-purple-300 border border-purple-500/25"
+              >
+                Wildberries
+              </span>
+              <span class="text-xs text-slate-500 dark:text-slate-400">
+                ПВЗ по умолчанию
+              </span>
+            </div>
+            <button
+              v-if="pvzForms[mp].pvz_address"
+              type="button"
+              @click="clearPvz(mp)"
+              class="text-xs text-slate-400 hover:text-rose-500 font-medium"
+              title="Сбросить до стандартного ПВЗ города"
+            >
+              Сбросить ✕
+            </button>
+          </div>
+
+          <div>
+            <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">
+              Страна и город
+            </label>
+            <select
+              v-model="pvzForms[mp].region_code"
+              @change="onPvzRegionChange(mp)"
+              class="input-field !py-2 !text-xs"
+            >
+              <option v-for="reg in regionsList" :key="reg.code" :value="reg.code">
+                {{ reg.country }} — {{ reg.city }}
+              </option>
+            </select>
+          </div>
+
+          <div class="space-y-2">
+            <label class="block text-xs font-medium text-slate-600 dark:text-slate-400">
+              Поиск конкретного адреса ПВЗ
+            </label>
+            <div class="flex gap-2">
+              <input
+                v-model="pvzSearch[mp].query"
+                @keydown.enter.prevent="searchPvzFor(mp)"
+                type="text"
+                placeholder="Улица или номер дома (напр. Притыцкого)..."
+                class="input-field !py-2 !text-xs flex-1"
+              />
+              <button
+                type="button"
+                @click="searchPvzFor(mp)"
+                :disabled="pvzSearch[mp].loading"
+                class="btn-secondary !py-2 !px-3.5 !text-xs shrink-0"
+              >
+                {{ pvzSearch[mp].loading ? 'Поиск...' : 'Найти' }}
+              </button>
+            </div>
+          </div>
+
+          <div
+            v-if="pvzSearch[mp].searched"
+            class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 overflow-hidden"
+          >
+            <div class="px-3 py-1.5 bg-slate-100 dark:bg-slate-800 border-b border-slate-200 dark:border-slate-700 flex items-center justify-between text-[11px] text-slate-500">
+              <span>Найдено: {{ pvzSearch[mp].results.length }}</span>
+              <button type="button" @click="pvzSearch[mp].searched = false" class="hover:text-slate-800 dark:hover:text-white">
+                Скрыть ✕
+              </button>
+            </div>
+            <div v-if="pvzSearch[mp].results.length === 0" class="p-3 text-xs text-slate-500 text-center">
+              Ничего не найдено. Попробуйте другую улицу.
+            </div>
+            <div v-else class="max-h-44 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+              <button
+                v-for="pt in pvzSearch[mp].results"
+                :key="pt.id"
+                type="button"
+                @click="selectPvzFor(mp, pt)"
+                class="w-full px-3 py-2 text-left text-xs hover:bg-indigo-50 dark:hover:bg-indigo-950/40 flex items-center justify-between gap-2 transition-colors"
+                :class="pvzForms[mp].pvz_address === pt.address ? 'bg-indigo-50 dark:bg-indigo-950/50 font-semibold' : ''"
+              >
+                <span class="truncate text-slate-800 dark:text-slate-100">📍 {{ pt.address }}</span>
+                <span v-if="pt.rating" class="text-[11px] text-amber-500 shrink-0">★ {{ pt.rating }}</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="px-3 py-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 text-xs">
+            <span class="text-slate-400 mr-1">Текущий ПВЗ:</span>
+            <span class="font-medium text-slate-900 dark:text-white">
+              📍 {{ pvzForms[mp].pvz_address || `Стандартный ПВЗ (${regionLabel(pvzForms[mp].region_code)})` }}
+            </span>
+          </div>
+        </div>
+      </div>
+    </div>
+
     <!-- Подключение Telegram-бота -->
     <div class="saas-card p-6 space-y-6">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -238,6 +361,115 @@ const smtpForm = reactive({
 const msg = ref('')
 const err = ref('')
 
+const regionsList = ref([
+  { code: 'by_minsk', country: 'Беларусь', city: 'Минск' },
+  { code: 'by_brest', country: 'Беларусь', city: 'Брест' },
+  { code: 'by_grodno', country: 'Беларусь', city: 'Гродно' },
+  { code: 'by_gomel', country: 'Беларусь', city: 'Гомель' },
+  { code: 'by_vitebsk', country: 'Беларусь', city: 'Витебск' },
+  { code: 'by_mogilev', country: 'Беларусь', city: 'Могилёв' },
+  { code: 'ru_moscow', country: 'Россия', city: 'Москва' },
+  { code: 'ru_spb', country: 'Россия', city: 'Санкт-Петербург' },
+  { code: 'ru_kazan', country: 'Россия', city: 'Казань' },
+  { code: 'ru_ekb', country: 'Россия', city: 'Екатеринбург' },
+  { code: 'ru_novosibirsk', country: 'Россия', city: 'Новосибирск' },
+  { code: 'ru_krasnodar', country: 'Россия', city: 'Краснодар' },
+  { code: 'kz_almaty', country: 'Казахстан', city: 'Алматы' },
+  { code: 'kz_astana', country: 'Казахстан', city: 'Астана' },
+])
+
+const pvzForms = reactive({
+  wb: { region_code: 'by_minsk', custom_dest: null, pvz_address: '' },
+})
+const pvzSearch = reactive({
+  wb: { query: '', results: [], loading: false, searched: false },
+})
+const savingPvz = ref(false)
+
+function regionLabel(code) {
+  const r = regionsList.value.find((x) => x.code === code)
+  return r ? `${r.country}, ${r.city}` : 'Минск'
+}
+
+function hydratePvzFromUser() {
+  const saved = auth.user?.pvz_settings || {}
+  for (const mp of ['wb']) {
+    const s = saved[mp]
+    if (s && s.region_code) {
+      pvzForms[mp].region_code = s.region_code
+      pvzForms[mp].custom_dest = s.custom_dest ?? null
+      pvzForms[mp].pvz_address = s.pvz_address || ''
+    } else {
+      try {
+        const ls = JSON.parse(localStorage.getItem(`pulseprice_pvz_${mp}`) || 'null')
+        if (ls && ls.region_code) {
+          pvzForms[mp].region_code = ls.region_code
+          pvzForms[mp].custom_dest = ls.custom_dest ?? null
+          pvzForms[mp].pvz_address = ls.pvz_address || ''
+        }
+      } catch (_) {}
+    }
+  }
+}
+
+async function searchPvzFor(mp) {
+  const q = pvzSearch[mp].query.trim()
+  if (!q) {
+    pvzSearch[mp].results = []
+    pvzSearch[mp].searched = false
+    return
+  }
+  pvzSearch[mp].loading = true
+  try {
+    const { data } = await api.get('/products/pvz', {
+      params: { region_code: pvzForms[mp].region_code, q, limit: 40 },
+    })
+    pvzSearch[mp].results = Array.isArray(data) ? data : []
+    pvzSearch[mp].searched = true
+  } catch {
+    pvzSearch[mp].results = []
+    pvzSearch[mp].searched = true
+  } finally {
+    pvzSearch[mp].loading = false
+  }
+}
+
+function selectPvzFor(mp, pt) {
+  pvzForms[mp].custom_dest = pt.dest
+  pvzForms[mp].pvz_address = pt.address
+  pvzSearch[mp].searched = false
+}
+
+function clearPvz(mp) {
+  pvzForms[mp].custom_dest = null
+  pvzForms[mp].pvz_address = ''
+}
+
+function onPvzRegionChange(mp) {
+  pvzSearch[mp].query = ''
+  pvzSearch[mp].results = []
+  pvzSearch[mp].searched = false
+  clearPvz(mp)
+}
+
+async function savePvzSettings() {
+  savingPvz.value = true
+  err.value = ''
+  msg.value = ''
+  try {
+    await api.put('/auth/pvz-settings', {
+      wb: { ...pvzForms.wb },
+    })
+    localStorage.setItem('pulseprice_pvz_wb', JSON.stringify(pvzForms.wb))
+    await auth.fetchMe()
+    msg.value = 'Настройки ПВЗ для Wildberries успешно сохранены!'
+  } catch (e) {
+    err.value = e.response?.data?.detail || 'Не удалось сохранить настройки ПВЗ'
+  } finally {
+    savingPvz.value = false
+  }
+}
+
 async function generateToken() {
   loadingToken.value = true
   err.value = ''
@@ -312,10 +544,17 @@ async function saveSmtpSettings() {
 
 onMounted(async () => {
   await auth.fetchMe()
+  hydratePvzFromUser()
   webhookUrl.value = auth.user?.webhook_url || ''
   if (auth.user?.telegram_chat_id) {
     directChatId.value = auth.user.telegram_chat_id
   }
+  try {
+    const { data } = await api.get('/products/regions')
+    if (Array.isArray(data) && data.length > 0) {
+      regionsList.value = data
+    }
+  } catch (_) {}
   try {
     const { data } = await api.get('/auth/smtp-status')
     smtpConfigured.value = data.configured

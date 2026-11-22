@@ -108,7 +108,7 @@ import NavbarTerminal from './components/NavbarTerminal.vue'
 
 const auth = useAuthStore()
 const router = useRouter()
-const { currency, CURRENCIES, setCurrency } = useCurrency()
+const { currency, CURRENCIES, setCurrency, initLiveRates } = useCurrency()
 
 const handleLogout = () => {
   auth.logout()
@@ -117,5 +117,6 @@ const handleLogout = () => {
 
 onMounted(() => {
   auth.initTheme()
+  initLiveRates()
 })
 </script>

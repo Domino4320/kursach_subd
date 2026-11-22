@@ -28,8 +28,18 @@ from app.schemas.products import (
     TrackProductRequest,
     UpdateTrackingRequest,
 )
-from app.services.scraper import AntiBotMarketplaceScraper, parse_marketplace_input
-from app.services.wb_internal import DEFAULT_GEO_CODE, WB_GEO_ZONES, resolve_geo_zone
+from app.services.scraper import (
+    AntiBotMarketplaceScraper,
+    parse_marketplace_input,
+    resolve_short_marketplace_url,
+)
+from app.services.wb_internal import (
+    DEFAULT_GEO_CODE,
+    WB_GEO_ZONES,
+    get_live_marketplace_currency_rates,
+    resolve_geo_zone,
+    search_pickup_points,
+)
 
 router = APIRouter(prefix="/products", tags=["Catalog & Tracking"])
 
@@ -37,14 +47,16 @@ router = APIRouter(prefix="/products", tags=["Catalog & Tracking"])
 def _extract_geo_info(specs: Optional[dict[str, Any]]) -> dict[str, Any]:
     s = specs or {}
     reg_code = s.get("region_code") or DEFAULT_GEO_CODE
-    custom_dest = s.get("wb_dest") if reg_code == "custom" else None
-    z = resolve_geo_zone(region_code=reg_code, custom_dest=custom_dest)
+    custom_dest = s.get("wb_dest")
+    pvz_label = s.get("pvz_label")
+    z = resolve_geo_zone(region_code=reg_code, custom_dest=custom_dest, pvz_address=pvz_label)
     return {
         "region_code": s.get("region_code") or z.code,
-        "pvz_label": s.get("pvz_label") or z.pvz_label,
+        "pvz_label": pvz_label or z.pvz_label,
         "delivery_city": s.get("delivery_city") or z.city,
         "delivery_country": s.get("delivery_country") or z.country,
-        "wb_dest": s.get("wb_dest") if s.get("wb_dest") is not None else z.wb_dest,
+        "wb_dest": custom_dest if custom_dest is not None else z.wb_dest,
+        "currency_prices": s.get("currency_prices") or None,
     }
 
 
@@ -88,6 +100,7 @@ def _orm_to_tracked_item(utp: UserTrackedProduct) -> TrackedProductItemOut:
         delivery_city=geo["delivery_city"],
         delivery_country=geo["delivery_country"],
         wb_dest=geo["wb_dest"],
+        currency_prices=geo["currency_prices"],
         last_parsed_at=p.last_parsed_at,
         tracked_since=utp.created_at,
     )
@@ -96,8 +109,7 @@ def _orm_to_tracked_item(utp: UserTrackedProduct) -> TrackedProductItemOut:
 @router.get("/regions")
 async def list_delivery_regions() -> list[dict[str, Any]]:
     """
-    Возвращает справочник стран, городов и пунктов выдачи (ПВЗ / гео-зон dest)
-    для точного определения региональной цены и стоимости доставки.
+    Возвращает справочник стран и городов доставки маркетплейса.
     """
     return [
         {
@@ -111,6 +123,28 @@ async def list_delivery_regions() -> list[dict[str, Any]]:
     ]
 
 
+@router.get("/pvz")
+async def list_specific_pickup_points(
+    region_code: str = Query(default="by_minsk"),
+    q: Optional[str] = Query(default=None, description="Поиск ПВЗ по улице, дому или району"),
+    limit: int = Query(default=40, ge=1, le=100),
+) -> list[dict[str, Any]]:
+    """
+    Возвращает реальные конкретные пункты выдачи заказов (ПВЗ) выбранного города/страны
+    с их точными адресами и региональным кодом dest для точного расчета цены.
+    """
+    return await search_pickup_points(region_code=region_code, query=q, limit=limit)
+
+
+@router.get("/currency-rates")
+async def get_marketplace_currency_rates_endpoint() -> dict[str, Any]:
+    """
+    Возвращает живые курсы валют маркетплейса (RUB, BYN, USD, EUR, KZT),
+    чтобы цены в любой выбранной валюте совпадали с карточкой на сайте маркетплейса.
+    """
+    return await get_live_marketplace_currency_rates()
+
+
 @router.post("/track", response_model=TrackedProductItemOut, status_code=status.HTTP_201_CREATED)
 async def add_product_to_tracking(
     payload: TrackProductRequest,
@@ -121,14 +155,24 @@ async def add_product_to_tracking(
     Добавление товара на отслеживание по ссылке или артикулу с учетом выбранного
     маркетплейса и ПВЗ / города доставки (region_code / custom_dest).
     """
+    resolved_input_url = await resolve_short_marketplace_url(payload.url)
     try:
         mp_code, article, canonical_url = parse_marketplace_input(
-            url=payload.url,
+            url=resolved_input_url,
             marketplace_code=payload.marketplace_code,
             article=payload.article,
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+    user_mp_pvz = (current_user.pvz_settings or {}).get(mp_code) or {}
+    effective_region_code = payload.region_code or user_mp_pvz.get("region_code") or DEFAULT_GEO_CODE
+    effective_custom_dest = (
+        payload.custom_dest if payload.custom_dest is not None else user_mp_pvz.get("custom_dest")
+    )
+    effective_pvz_address = (
+        payload.pvz_address if payload.pvz_address is not None else user_mp_pvz.get("pvz_address")
+    ) or None
 
     cnt_res = await db.execute(
         select(func.count(UserTrackedProduct.id)).where(
@@ -158,17 +202,22 @@ async def add_product_to_tracking(
         )
     )
     product = prod_res.scalar_one_or_none()
-    requested_geo = resolve_geo_zone(region_code=payload.region_code, custom_dest=payload.custom_dest)
+    requested_geo = resolve_geo_zone(
+        region_code=effective_region_code,
+        custom_dest=effective_custom_dest,
+        pvz_address=effective_pvz_address,
+    )
 
     if not product:
         try:
             scraped = await AntiBotMarketplaceScraper.scrape_product(
                 mp_code,
                 article,
-                source_url=payload.url,
-                hint_price=payload.target_price,
-                region_code=payload.region_code,
-                custom_dest=payload.custom_dest,
+                source_url=resolved_input_url,
+                hint_price=payload.initial_price,
+                region_code=effective_region_code,
+                custom_dest=effective_custom_dest,
+                pvz_address=effective_pvz_address,
             )
         except ValueError as exc:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(exc))
@@ -271,24 +320,46 @@ async def add_product_to_tracking(
             },
         )
     else:
-        # Если товар уже был в каталоге, но пользователь выбрал другой ПВЗ / город или товар был неактивен —
-        # обновляем цену для выбранного ПВЗ
+        # Если товар уже был в каталоге, но пользователь выбрал другой ПВЗ / город, передал уточненную цену Ozon
+        # или товар был неактивен — обновляем данные карточки
         current_specs = dict(product.specs_json or {})
         existing_dest = current_specs.get("wb_dest")
-        if product.status in ("inactive", "archived") or existing_dest != requested_geo.wb_dest:
+        existing_pvz = current_specs.get("pvz_label")
+        existing_price_source = current_specs.get("price_source")
+        effective_hint_price = payload.initial_price
+        if (
+            effective_hint_price is None
+            and mp_code == "ozon"
+            and product.current_price
+            and existing_price_source in ("user_input", "ozon_api")
+        ):
+            effective_hint_price = float(product.current_price)
+
+        if (
+            product.status in ("inactive", "archived")
+            or existing_dest != requested_geo.wb_dest
+            or (effective_pvz_address and existing_pvz != effective_pvz_address)
+            or (mp_code == "ozon" and payload.initial_price and payload.initial_price > 0)
+        ):
             try:
                 scraped = await AntiBotMarketplaceScraper.scrape_product(
                     mp_code,
                     article,
-                    source_url=product.url,
+                    source_url=resolved_input_url or product.url,
+                    hint_price=effective_hint_price,
                     fallback_title=product.title,
-                    region_code=payload.region_code,
-                    custom_dest=payload.custom_dest,
+                    region_code=effective_region_code,
+                    custom_dest=effective_custom_dest,
+                    pvz_address=effective_pvz_address,
                 )
                 if scraped.http_status == 200:
                     product.specs_json = scraped.specs
                     product.rating = scraped.rating
                     product.reviews_count = scraped.reviews_count
+                    if scraped.title and not scraped.title.startswith("Товар "):
+                        product.title = scraped.title
+                    if scraped.image_url and "placehold.co" not in scraped.image_url:
+                        product.image_url = scraped.image_url
                     await db.execute(
                         text(
                             """
@@ -370,13 +441,24 @@ async def change_product_delivery_region(
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
 
+    existing_specs = dict(product.specs_json or {})
+    preserved_hint_price = (
+        float(product.current_price)
+        if product.marketplace.code == "ozon"
+        and product.current_price
+        and existing_specs.get("price_source") in ("user_input", "ozon_api")
+        else None
+    )
+
     scraped = await AntiBotMarketplaceScraper.scrape_product(
         product.marketplace.code,
         product.article,
         source_url=product.url,
+        hint_price=preserved_hint_price,
         fallback_title=product.title,
         region_code=payload.region_code,
         custom_dest=payload.custom_dest,
+        pvz_address=payload.pvz_address,
     )
     if scraped.http_status != 200:
         raise HTTPException(
@@ -387,6 +469,10 @@ async def change_product_delivery_region(
     product.specs_json = scraped.specs
     product.rating = scraped.rating
     product.reviews_count = scraped.reviews_count
+    if scraped.title and not scraped.title.startswith("Товар "):
+        product.title = scraped.title
+    if scraped.image_url and "placehold.co" not in scraped.image_url:
+        product.image_url = scraped.image_url
 
     await db.execute(
         text(
@@ -485,16 +571,27 @@ async def list_tracked_products(
 @router.get("/catalog", response_model=list[dict])
 async def list_global_catalog(
     marketplace_code: Optional[str] = Query(default=None),
+    search: Optional[str] = Query(default=None),
+    limit: int = Query(default=100, ge=1, le=250),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> list[dict]:
     """
-    Возвращает каталог всех товаров, добавленных в систему, с возможностью фильтрации по маркетплейсу.
+    Возвращает каталог всех товаров, добавленных в систему, с возможностью фильтрации по маркетплейсу и быстрому поиску.
     """
     stmt = select(Product).join(Marketplace, Product.marketplace_id == Marketplace.id)
     if marketplace_code and marketplace_code.strip() in ("wb", "ozon"):
         stmt = stmt.where(Marketplace.code == marketplace_code.strip())
-    res = await db.execute(stmt.order_by(Product.created_at.desc()))
+    if search and search.strip():
+        q = f"%{search.strip()}%"
+        stmt = stmt.where(
+            or_(
+                Product.title.ilike(q),
+                Product.article.ilike(q),
+                Product.brand.ilike(q),
+            )
+        )
+    res = await db.execute(stmt.order_by(Product.created_at.desc()).limit(limit))
     products = res.scalars().all()
 
     my_tracked_res = await db.execute(
@@ -620,7 +717,7 @@ async def update_tracking_parameters(
     if payload.custom_note is not None:
         link.custom_note = payload.custom_note
 
-    if payload.region_code:
+    if payload.region_code or payload.custom_dest is not None:
         product = link.product
         scraped = await AntiBotMarketplaceScraper.scrape_product(
             product.marketplace.code,
@@ -628,6 +725,8 @@ async def update_tracking_parameters(
             source_url=product.url,
             fallback_title=product.title,
             region_code=payload.region_code,
+            custom_dest=payload.custom_dest,
+            pvz_address=payload.pvz_address,
         )
         if scraped.http_status == 200:
             product.specs_json = scraped.specs

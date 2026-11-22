@@ -1,3 +1,4 @@
+import asyncio
 from contextlib import asynccontextmanager
 import logging
 
@@ -7,6 +8,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes import admin, analytics, auth, payments, products
 from app.core.config import settings
 from app.db.init_db import init_database_and_seed
+from app.services.wb_internal.pvz_service import ensure_pvz_directory_loaded
 
 logging.basicConfig(
     level=logging.INFO,
@@ -19,6 +21,7 @@ logger = logging.getLogger("pulseprice_api")
 async def lifespan(app: FastAPI):
     logger.info("Initializing PulsePrice PostgreSQL schema, PL/pgSQL objects, and seed data...")
     await init_database_and_seed()
+    asyncio.create_task(ensure_pvz_directory_loaded())
     yield
     logger.info("Shutting down PulsePrice API...")
 
@@ -27,7 +30,7 @@ app = FastAPI(
     title=settings.APP_NAME,
     version="2.0.0",
     description=(
-        "Аналитическая система отслеживания цен маркетплейсов (Wildberries / Ozon) "
+        "Аналитическая система отслеживания цен Wildberries "
         "с серверной логикой PostgreSQL (15 таблиц, 5 триггеров, 4 функции, 3 процедуры, 4 представления), "
         "антибот-скрапером, очередями Celery и ИИ-анализом отзывов без VPN."
     ),

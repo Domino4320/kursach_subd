@@ -1,5 +1,6 @@
 import asyncio
 from decimal import Decimal
+import json
 import logging
 from typing import Any
 
@@ -124,7 +125,16 @@ def scrape_single_product_task(
         saved_title = str(old_row[3]) if old_row[3] else None
         saved_specs = old_row[4] if isinstance(old_row[4], dict) else {}
         saved_region = saved_specs.get("region_code")
-        saved_dest = saved_specs.get("wb_dest") if saved_region == "custom" else None
+        saved_dest = saved_specs.get("wb_dest")
+        saved_pvz = saved_specs.get("pvz_label")
+        saved_price_source = saved_specs.get("price_source")
+        preserved_hint_price = (
+            float(old_price)
+            if marketplace_code == "ozon"
+            and old_price > 0
+            and saved_price_source in ("user_input", "ozon_api")
+            else None
+        )
 
     try:
         scraped = asyncio.run(
@@ -132,9 +142,11 @@ def scrape_single_product_task(
                 marketplace_code,
                 article,
                 source_url=saved_url,
+                hint_price=preserved_hint_price,
                 fallback_title=saved_title,
                 region_code=saved_region,
                 custom_dest=saved_dest,
+                pvz_address=saved_pvz,
             )
         )
     except Exception as exc:
@@ -144,6 +156,29 @@ def scrape_single_product_task(
         new_price = scraped.current_price
         if force_price_drop_pct > 0:
             new_price = Decimal(str(round(float(old_price) * (1.0 - force_price_drop_pct / 100.0), -1)))
+
+        if scraped.http_status == 200 and scraped.specs:
+            update_fields = [
+                "specs_json = CAST(:specs AS jsonb)",
+                "rating = :rating",
+                "reviews_count = :rcnt",
+            ]
+            update_params: dict[str, Any] = {
+                "specs": json.dumps(scraped.specs, ensure_ascii=False),
+                "rating": scraped.rating,
+                "rcnt": scraped.reviews_count,
+                "pid": product_id,
+            }
+            if scraped.title and not scraped.title.startswith("Товар "):
+                update_fields.append("title = :title")
+                update_params["title"] = scraped.title
+            if scraped.image_url and "placehold.co" not in scraped.image_url:
+                update_fields.append("image_url = :image_url")
+                update_params["image_url"] = scraped.image_url
+            db.execute(
+                text(f"UPDATE products SET {', '.join(update_fields)} WHERE id = :pid"),
+                update_params,
+            )
 
         # Вызываем хранимую процедуру PostgreSQL sp_record_scraped_snapshot (UC-16, UC-22)
         db.execute(

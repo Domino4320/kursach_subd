@@ -91,7 +91,7 @@
         <div>
           <h2 class="text-lg font-bold text-slate-900 dark:text-white">Добавить товар на отслеживание</h2>
           <p class="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
-            Выберите маркетплейс и пункт выдачи (город), чтобы цена рассчитывалась точно для вашего региона
+            Вставьте ссылку или артикул — цена рассчитывается по вашим текущим ПВЗ из личных настроек
           </p>
         </div>
 
@@ -115,67 +115,67 @@
         </div>
       </div>
 
-      <form @submit.prevent="handleAddProduct" class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
-        <div class="md:col-span-2">
-          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Маркетплейс</label>
-          <select v-model="trackForm.marketplace_code" class="input-field">
-            <option value="wb">Wildberries</option>
-            <option value="ozon">Ozon</option>
-          </select>
+      <form @submit.prevent="handleAddProduct" class="space-y-3">
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+          <div v-if="inputMode === 'url'" class="md:col-span-8">
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Ссылка на товар Wildberries
+            </label>
+            <input
+              v-model="trackForm.url"
+              type="text"
+              required
+              placeholder="https://www.wildberries.by/catalog/269960855/detail.aspx"
+              class="input-field"
+            />
+          </div>
+
+          <div v-else class="md:col-span-8">
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Артикул Wildberries</label>
+            <input
+              v-model="trackForm.article"
+              type="text"
+              required
+              placeholder="Например: 269960855"
+              class="input-field"
+            />
+          </div>
+
+          <div class="md:col-span-2">
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+              Цель ({{ currencySymbol }})
+            </label>
+            <input
+              v-model.number="trackForm.target_price"
+              type="number"
+              step="any"
+              min="0.01"
+              placeholder="Авто"
+              class="input-field"
+            />
+          </div>
+
+          <div class="md:col-span-2">
+            <button type="submit" :disabled="adding" class="btn-primary w-full">
+              {{ adding ? 'Загрузка...' : 'Отслеживать' }}
+            </button>
+          </div>
         </div>
 
-        <div v-if="inputMode === 'url'" class="md:col-span-4">
-          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-            Ссылка на товар
-          </label>
-          <input
-            v-model="trackForm.url"
-            type="text"
-            required
-            placeholder="wildberries.by/catalog/269960855/detail.aspx"
-            class="input-field"
-          />
-        </div>
-
-        <div v-else class="md:col-span-4">
-          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Артикул</label>
-          <input
-            v-model="trackForm.article"
-            type="text"
-            required
-            placeholder="Например: 269960855"
-            class="input-field"
-          />
-        </div>
-
-        <div class="md:col-span-3">
-          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-            Страна / Город / ПВЗ
-          </label>
-          <select v-model="trackForm.region_code" class="input-field">
-            <option v-for="reg in regionsList" :key="reg.code" :value="reg.code">
-              {{ reg.country }} — {{ reg.city }}
-            </option>
-          </select>
-        </div>
-
-        <div class="md:col-span-1">
-          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-            Цель (₽)
-          </label>
-          <input
-            v-model.number="trackForm.target_price"
-            type="number"
-            min="1"
-            placeholder="Авто"
-            class="input-field"
-          />
-        </div>
-
-        <div class="md:col-span-2">
-          <button type="submit" :disabled="adding" class="btn-primary w-full">
-            {{ adding ? 'Загрузка...' : 'Отслеживать' }}
-          </button>
+        <!-- Отображение текущего ПВЗ Wildberries и ссылка на настройки -->
+        <div class="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#ECEEF2]/70 dark:bg-[#10141A] border border-[#D0D5DD] dark:border-[#262E3A] text-xs">
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 min-w-0">
+            <div class="truncate">
+              <span class="text-slate-400 mr-1">ПВЗ Wildberries:</span>
+              <span class="font-medium text-[#151922] dark:text-white">📍 {{ currentWbPvzLabel }}</span>
+            </div>
+          </div>
+          <router-link
+            to="/app/settings"
+            class="text-[#B0841D] dark:text-[#E5B94C] font-semibold hover:underline shrink-0"
+          >
+            Изменить ПВЗ в настройках →
+          </router-link>
         </div>
       </form>
 
@@ -193,20 +193,11 @@
       <div class="flex flex-wrap items-center gap-3 flex-1">
         <input
           v-model="searchQuery"
-          @input="fetchTrackedProducts"
+          @input="debouncedFetchTrackedProducts"
           type="text"
           placeholder="Поиск по названию, бренду или артикулу..."
           class="input-field max-w-xs !py-2"
         />
-        <select
-          v-model="filterMarketplace"
-          @change="fetchTrackedProducts"
-          class="input-field max-w-[180px] !py-2 !text-xs"
-        >
-          <option value="">Все маркетплейсы</option>
-          <option value="wb">Wildberries</option>
-          <option value="ozon">Ozon</option>
-        </select>
         <label class="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer select-none">
           <input
             v-model="onlyFakeDiscounts"
@@ -231,7 +222,7 @@
     <div v-else-if="trackedItems.length === 0" class="saas-card p-12 text-center space-y-2">
       <div class="text-base font-semibold text-slate-900 dark:text-white">У вас пока нет отслеживаемых товаров</div>
       <p class="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-        Вставьте ссылку на любой товар Wildberries или Ozon в форму выше, чтобы получать уведомления о снижении цены и просматривать аналитику.
+        Вставьте ссылку на любой товар Wildberries в форму выше, чтобы получать уведомления о снижении цены и просматривать аналитику.
       </p>
     </div>
 
@@ -284,8 +275,8 @@
               >
                 {{ item.title }}
               </router-link>
-              <div v-if="item.delivery_city" class="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate" :title="item.pvz_label">
-                <span>📍 ПВЗ: {{ item.delivery_country ? `${item.delivery_country}, ` : '' }}{{ item.delivery_city }}</span>
+              <div v-if="item.pvz_label || item.delivery_city" class="mt-1.5 text-[11px] text-slate-500 dark:text-slate-400 flex items-center gap-1 truncate" :title="item.pvz_label">
+                <span>📍 ПВЗ: {{ item.pvz_label || `${item.delivery_country ? `${item.delivery_country}, ` : ''}${item.delivery_city}` }}</span>
               </div>
             </div>
           </div>
@@ -296,9 +287,9 @@
               <div>
                 <div class="text-[11px] text-slate-500 dark:text-slate-400">Текущая цена</div>
                 <div class="text-lg font-bold text-[#151922] dark:text-white mt-0.5">
-                  {{ formatRub(item.current_price) }}
+                  {{ formatRub(item.current_price, item, 'current') }}
                   <span v-if="item.original_price" class="text-xs text-slate-400 line-through font-normal ml-1">
-                    {{ formatRub(item.original_price) }}
+                    {{ formatRub(item.original_price, item, 'original') }}
                   </span>
                 </div>
               </div>
@@ -338,8 +329,10 @@
             <input
               v-model.number="editThresholds[item.product_id]"
               type="number"
+              step="any"
+              min="0.01"
               class="input-field !py-1.5 !text-xs"
-              :placeholder="String(item.target_price)"
+              :placeholder="String(fromRub(item.target_price) ?? item.target_price)"
             />
             <button
               @click="saveTargetPrice(item)"
@@ -370,8 +363,8 @@
 
 <script setup>
 import { useCurrency } from '../composables/useCurrency'
-const { formatPrice: formatRub } = useCurrency()
-import { computed, onMounted, reactive, ref } from 'vue'
+const { currency, currencySymbol, formatPrice: formatRub, fromRub, toRub } = useCurrency()
+import { computed, onMounted, reactive, ref, watch } from 'vue'
 import api from '../api/client'
 import { useAuthStore } from '../stores/auth'
 
@@ -399,9 +392,44 @@ const trackForm = reactive({
   url: '',
   marketplace_code: 'wb',
   article: '',
-  region_code: localStorage.getItem('pulseprice_region_code') || 'by_minsk',
   target_price: null,
+  initial_price: null,
 })
+
+const getSavedPvzFor = (mp) => {
+  const userPvz = auth.user?.pvz_settings?.[mp]
+  if (userPvz && userPvz.region_code) {
+    return {
+      region_code: userPvz.region_code,
+      custom_dest: userPvz.custom_dest ?? undefined,
+      pvz_address: userPvz.pvz_address || undefined,
+    }
+  }
+  try {
+    const ls = JSON.parse(localStorage.getItem(`pulseprice_pvz_${mp}`) || 'null')
+    if (ls && ls.region_code) {
+      return {
+        region_code: ls.region_code,
+        custom_dest: ls.custom_dest ?? undefined,
+        pvz_address: ls.pvz_address || undefined,
+      }
+    }
+  } catch (_) {}
+  return {
+    region_code: localStorage.getItem('pulseprice_region_code') || 'by_minsk',
+    custom_dest: localStorage.getItem('pulseprice_pvz_dest') ? Number(localStorage.getItem('pulseprice_pvz_dest')) : undefined,
+    pvz_address: localStorage.getItem('pulseprice_pvz_address') || undefined,
+  }
+}
+
+const formatPvzDisplay = (mp) => {
+  const cfg = getSavedPvzFor(mp)
+  if (cfg.pvz_address) return cfg.pvz_address
+  const r = regionsList.value.find((x) => x.code === cfg.region_code)
+  return r ? `${r.country}, ${r.city} (стандартный)` : 'Минск (стандартный)'
+}
+
+const currentWbPvzLabel = computed(() => formatPvzDisplay('wb'))
 
 const adding = ref(false)
 const feedbackMsg = ref('')
@@ -412,7 +440,6 @@ const trackedItems = ref([])
 const totalTracked = ref(0)
 const maxLimit = ref(5)
 const searchQuery = ref('')
-const filterMarketplace = ref('')
 const onlyFakeDiscounts = ref(false)
 const editThresholds = reactive({})
 
@@ -434,13 +461,21 @@ const fetchRegions = async () => {
   }
 }
 
+let searchDebounceTimer = null
+const debouncedFetchTrackedProducts = () => {
+  if (searchDebounceTimer) clearTimeout(searchDebounceTimer)
+  searchDebounceTimer = setTimeout(() => {
+    fetchTrackedProducts()
+  }, 280)
+}
+
 const fetchTrackedProducts = async () => {
   loading.value = true
   try {
     const res = await api.get('/products/tracked', {
       params: {
         search: searchQuery.value || undefined,
-        marketplace_code: filterMarketplace.value || undefined,
+        marketplace_code: 'wb',
         only_fake_discounts: onlyFakeDiscounts.value,
       },
     })
@@ -448,43 +483,55 @@ const fetchTrackedProducts = async () => {
     totalTracked.value = res.data.total
     maxLimit.value = res.data.max_limit
     res.data.items.forEach((item) => {
-      editThresholds[item.product_id] = item.target_price
+      editThresholds[item.product_id] = fromRub(item.target_price)
     })
   } finally {
     loading.value = false
   }
 }
 
+watch(currency, () => {
+  trackedItems.value.forEach((item) => {
+    editThresholds[item.product_id] = fromRub(item.target_price)
+  })
+})
+
 const handleAddProduct = async () => {
   feedbackMsg.value = ''
   feedbackError.value = false
   adding.value = true
   try {
-    localStorage.setItem('pulseprice_region_code', trackForm.region_code)
     let normalizedUrl = (trackForm.url || '').trim()
-    if (inputMode.value === 'url' && normalizedUrl && !normalizedUrl.isdigit?.() && !/^\d+$/.test(normalizedUrl) && !/^https?:\/\//i.test(normalizedUrl)) {
+    if (inputMode.value === 'url' && normalizedUrl && !/^\d+$/.test(normalizedUrl) && !/^https?:\/\//i.test(normalizedUrl)) {
       normalizedUrl = `https://${normalizedUrl}`
       trackForm.url = normalizedUrl
     }
+    const pvzCfg = getSavedPvzFor('wb')
+    const targetRub = trackForm.target_price ? toRub(trackForm.target_price) : undefined
     const payload =
       inputMode.value === 'url'
         ? {
             url: normalizedUrl,
-            marketplace_code: trackForm.marketplace_code,
-            region_code: trackForm.region_code,
-            target_price: trackForm.target_price || undefined,
+            marketplace_code: 'wb',
+            region_code: pvzCfg.region_code,
+            custom_dest: pvzCfg.custom_dest,
+            pvz_address: pvzCfg.pvz_address,
+            target_price: targetRub || undefined,
           }
         : {
-            marketplace_code: trackForm.marketplace_code,
+            marketplace_code: 'wb',
             article: trackForm.article,
-            region_code: trackForm.region_code,
-            target_price: trackForm.target_price || undefined,
+            region_code: pvzCfg.region_code,
+            custom_dest: pvzCfg.custom_dest,
+            pvz_address: pvzCfg.pvz_address,
+            target_price: targetRub || undefined,
           }
     const res = await api.post('/products/track', payload)
-    feedbackMsg.value = `Товар «${res.data.title}» (арт. ${res.data.article}, ПВЗ: ${res.data.delivery_city || 'выбран'}) успешно добавлен в список отслеживания.`
+    feedbackMsg.value = `Товар «${res.data.title}» (арт. ${res.data.article}, ПВЗ: ${res.data.pvz_label || res.data.delivery_city || 'выбран'}) успешно добавлен в список отслеживания.`
     trackForm.url = ''
     trackForm.article = ''
     trackForm.target_price = null
+    trackForm.initial_price = null
     await fetchTrackedProducts()
     await auth.fetchMe()
   } catch (err) {
@@ -498,12 +545,14 @@ const handleAddProduct = async () => {
 const saveTargetPrice = async (item) => {
   const newTarget = editThresholds[item.product_id]
   if (!newTarget || newTarget <= 0) return
+  const targetRub = toRub(newTarget)
+  if (!targetRub || targetRub <= 0) return
   try {
     await api.patch(`/products/tracked/${item.product_id}`, {
-      target_price: newTarget,
+      target_price: targetRub,
     })
     feedbackError.value = false
-    feedbackMsg.value = `Желаемая цена для «${item.title}» обновлена на ${formatRub(newTarget)}.`
+    feedbackMsg.value = `Желаемая цена для «${item.title}» обновлена на ${formatRub(targetRub)}.`
     await fetchTrackedProducts()
   } catch (err) {
     feedbackError.value = true

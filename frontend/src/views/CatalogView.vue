@@ -2,21 +2,12 @@
   <div class="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div>
-        <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Каталог товаров в системе</h1>
+        <h1 class="text-2xl font-bold text-slate-900 dark:text-white">Каталог товаров Wildberries</h1>
         <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-          Все карточки товаров, которые были спарсены с маркетплейсов и доступны для отслеживания
+          Все карточки товаров Wildberries, которые были спарсены и доступны для отслеживания
         </p>
       </div>
       <div class="flex flex-wrap items-center gap-3">
-        <select
-          v-model="selectedMarketplace"
-          @change="fetchCatalog"
-          class="input-field !py-2 !text-xs min-w-[170px]"
-        >
-          <option value="">Все маркетплейсы</option>
-          <option value="wb">Wildberries</option>
-          <option value="ozon">Ozon</option>
-        </select>
         <router-link to="/app/dashboard" class="btn-primary !text-xs">
           + Добавить новый товар
         </router-link>
@@ -30,7 +21,7 @@
     <div v-else-if="catalog.length === 0" class="saas-card p-12 text-center space-y-3">
       <div class="text-base font-semibold text-slate-900 dark:text-white">Каталог пока пуст</div>
       <p class="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
-        В системе нет предзагруженных фейковых товаров. Перейдите во вкладку «Мои товары» и добавьте любую реальную ссылку с Wildberries или Ozon.
+        В системе нет предзагруженных фейковых товаров. Перейдите во вкладку «Мои товары» и добавьте любую реальную ссылку с Wildberries.
       </p>
       <router-link to="/app/dashboard" class="btn-primary !text-xs mt-2">
         Перейти к добавлению товара
@@ -63,11 +54,11 @@
               {{ p.title }}
             </router-link>
             <div class="text-xs text-slate-500 mt-1">{{ p.brand }} • ★ {{ p.rating }} ({{ p.reviews_count }})</div>
-            <div v-if="p.delivery_city" class="text-[11px] text-slate-400 mt-0.5 truncate">
-              📍 ПВЗ: {{ p.delivery_country ? `${p.delivery_country}, ` : '' }}{{ p.delivery_city }}
+            <div v-if="p.pvz_label || p.delivery_city" class="text-[11px] text-slate-400 mt-0.5 truncate" :title="p.pvz_label">
+              📍 ПВЗ: {{ p.pvz_label || `${p.delivery_country ? `${p.delivery_country}, ` : ''}${p.delivery_city}` }}
             </div>
             <div class="text-lg font-bold text-slate-900 dark:text-white mt-2">
-              {{ formatRub(p.current_price) }}
+              {{ formatRub(p.current_price, p, 'current') }}
             </div>
           </div>
         </div>
@@ -105,7 +96,6 @@ import { useAuthStore } from '../stores/auth'
 const auth = useAuthStore()
 const loading = ref(true)
 const catalog = ref([])
-const selectedMarketplace = ref('')
 
 const onImgError = (e) => {
   e.target.src = 'https://placehold.co/200x240/e2e8f0/475569?text=WB'
@@ -116,7 +106,7 @@ const fetchCatalog = async () => {
   try {
     const res = await api.get('/products/catalog', {
       params: {
-        marketplace_code: selectedMarketplace.value || undefined,
+        marketplace_code: 'wb',
       },
     })
     catalog.value = res.data
@@ -126,10 +116,13 @@ const fetchCatalog = async () => {
 }
 
 const quickTrack = async (p) => {
+  const mpPvz = auth.user?.pvz_settings?.[p.marketplace_code] || {}
   await api.post('/products/track', {
     marketplace_code: p.marketplace_code,
     article: p.article,
-    region_code: p.region_code || localStorage.getItem('pulseprice_region_code') || 'by_minsk',
+    region_code: mpPvz.region_code || p.region_code || localStorage.getItem('pulseprice_region_code') || 'by_minsk',
+    custom_dest: mpPvz.custom_dest ?? p.wb_dest ?? (localStorage.getItem('pulseprice_pvz_dest') ? Number(localStorage.getItem('pulseprice_pvz_dest')) : undefined),
+    pvz_address: mpPvz.pvz_address || p.pvz_label || localStorage.getItem('pulseprice_pvz_address') || undefined,
   })
   await fetchCatalog()
   await auth.fetchMe()

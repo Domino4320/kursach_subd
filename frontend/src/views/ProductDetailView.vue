@@ -70,37 +70,96 @@
             <span class="font-semibold">Честная цена:</span> текущая стоимость соответствует реальной исторической динамике (медиана — {{ formatRub(analytics?.median_price) }}).
           </div>
 
-          <div class="pt-3 border-t border-slate-100 dark:border-slate-800 flex flex-wrap items-center justify-between gap-4">
-            <div>
-              <div class="text-xs text-slate-400">
-                Актуальная стоимость
-                <span v-if="product.delivery_city">({{ product.delivery_country }}, {{ product.delivery_city }})</span>
+          <div class="pt-3 border-t border-slate-100 dark:border-slate-800 space-y-3">
+            <div class="flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <div class="text-xs text-slate-400">
+                  Актуальная стоимость
+                  <span v-if="product.pvz_label || product.delivery_city">
+                    (📍 ПВЗ: {{ product.pvz_label || `${product.delivery_country}, ${product.delivery_city}` }})
+                  </span>
+                </div>
+                <div class="text-3xl font-bold text-slate-900 dark:text-white mt-0.5">
+                  {{ formatRub(product.current_price, product, 'current') }}
+                  <span v-if="product.original_price" class="text-sm text-slate-400 line-through font-normal ml-2">
+                    {{ formatRub(product.original_price, product, 'original') }}
+                  </span>
+                </div>
               </div>
-              <div class="text-3xl font-bold text-slate-900 dark:text-white mt-0.5">
-                {{ formatRub(product.current_price) }}
-                <span v-if="product.original_price" class="text-sm text-slate-400 line-through font-normal ml-2">
-                  {{ formatRub(product.original_price) }}
-                </span>
-              </div>
-            </div>
 
-            <div class="flex flex-wrap items-center gap-2">
-              <div class="flex items-center gap-1.5">
-                <select
-                  v-model="selectedRegion"
-                  @change="handleRegionChange"
-                  :disabled="updatingRegion"
-                  class="input-field !py-1.5 !text-xs min-w-[210px]"
-                  title="Выберите ПВЗ / город доставки для пересчета цены"
-                >
-                  <option v-for="reg in regionsList" :key="reg.code" :value="reg.code">
-                    📍 {{ reg.country }} — {{ reg.city }}
-                  </option>
-                </select>
-              </div>
               <a :href="product.url" target="_blank" rel="noopener" class="btn-primary !text-xs">
                 Открыть на {{ product.marketplace_name }} ↗
               </a>
+            </div>
+
+            <!-- Выбор города и поиск конкретного адреса ПВЗ -->
+            <div class="pt-1 space-y-2">
+              <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+                <div class="md:col-span-4">
+                  <select
+                    v-model="selectedRegion"
+                    @change="onDetailRegionSelectChange"
+                    :disabled="updatingRegion"
+                    class="input-field !py-1.5 !text-xs"
+                    title="Выберите страну и город доставки"
+                  >
+                    <option v-for="reg in regionsList" :key="reg.code" :value="reg.code">
+                      {{ reg.country }} — {{ reg.city }}
+                    </option>
+                  </select>
+                </div>
+                <div class="md:col-span-8 flex gap-2">
+                  <input
+                    v-model="detailPvzSearch"
+                    @keydown.enter.prevent="searchDetailPvzList"
+                    :disabled="updatingRegion"
+                    type="text"
+                    placeholder="🔍 Введите улицу или номер дома ПВЗ для поиска..."
+                    class="input-field !py-1.5 !text-xs flex-1"
+                  />
+                  <button
+                    type="button"
+                    @click="searchDetailPvzList"
+                    :disabled="updatingRegion || detailPvzSearching"
+                    class="btn-secondary !py-1.5 !px-3.5 !text-xs shrink-0"
+                  >
+                    {{ detailPvzSearching ? 'Поиск...' : 'Найти ПВЗ' }}
+                  </button>
+                </div>
+              </div>
+
+              <!-- Результаты поиска ПВЗ в карточке товара -->
+              <div
+                v-if="detailPvzSearched"
+                class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1318] overflow-hidden"
+              >
+                <div class="px-3 py-1.5 bg-slate-50 dark:bg-[#141920] border-b border-slate-200 dark:border-slate-700 flex items-center justify-between text-[11px] text-slate-500">
+                  <span>Найдено по запросу «{{ lastDetailPvzQuery }}»: {{ detailPvzList.length }}</span>
+                  <button type="button" @click="detailPvzSearched = false" class="hover:text-slate-800 dark:hover:text-white">
+                    Скрыть ✕
+                  </button>
+                </div>
+                <div v-if="detailPvzList.length === 0" class="p-3 text-xs text-slate-500 text-center">
+                  Пункты выдачи по запросу не найдены.
+                </div>
+                <div v-else class="max-h-48 overflow-y-auto divide-y divide-slate-100 dark:divide-slate-800">
+                  <button
+                    v-for="pt in detailPvzList"
+                    :key="pt.id"
+                    type="button"
+                    :disabled="updatingRegion"
+                    @click="selectDetailPvz(pt)"
+                    class="w-full px-3 py-2 text-left text-xs hover:bg-indigo-50/70 dark:hover:bg-slate-800 flex items-center justify-between gap-2 transition-colors"
+                    :class="product.pvz_label === pt.address ? 'bg-indigo-50 dark:bg-slate-800/80 font-semibold' : ''"
+                  >
+                    <span class="truncate text-slate-900 dark:text-white">📍 {{ pt.address }}</span>
+                    <span class="text-[11px] text-slate-400 shrink-0">
+                      {{ pt.work_time ? pt.work_time.split(',')[0] : '' }}
+                      <span v-if="pt.rating" class="text-amber-500 ml-1">★ {{ pt.rating }}</span>
+                    </span>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -404,6 +463,11 @@ const historyPoints = ref([])
 
 const selectedRegion = ref('by_minsk')
 const updatingRegion = ref(false)
+const detailPvzList = ref([])
+const detailPvzSearch = ref('')
+const lastDetailPvzQuery = ref('')
+const detailPvzSearching = ref(false)
+const detailPvzSearched = ref(false)
 const regionsList = ref([
   { code: 'by_minsk', country: 'Беларусь', city: 'Минск' },
   { code: 'by_brest', country: 'Беларусь', city: 'Брест' },
@@ -440,6 +504,33 @@ const onImgError = (e) => {
   e.target.src = 'https://placehold.co/300x360/e2e8f0/475569?text=Product'
 }
 
+const searchDetailPvzList = async () => {
+  const q = detailPvzSearch.value.trim()
+  if (!q) {
+    detailPvzList.value = []
+    detailPvzSearched.value = false
+    return
+  }
+  detailPvzSearching.value = true
+  lastDetailPvzQuery.value = q
+  try {
+    const res = await api.get('/products/pvz', {
+      params: {
+        region_code: selectedRegion.value,
+        q,
+        limit: 40,
+      },
+    })
+    detailPvzList.value = Array.isArray(res.data) ? res.data : []
+    detailPvzSearched.value = true
+  } catch {
+    detailPvzList.value = []
+    detailPvzSearched.value = true
+  } finally {
+    detailPvzSearching.value = false
+  }
+}
+
 const loadCoreData = async () => {
   const pid = route.params.id
   loading.value = true
@@ -464,13 +555,32 @@ const loadCoreData = async () => {
   }
 }
 
-const handleRegionChange = async () => {
+const onDetailRegionSelectChange = async () => {
+  detailPvzSearch.value = ''
+  detailPvzList.value = []
+  detailPvzSearched.value = false
+  localStorage.removeItem('pulseprice_pvz_dest')
+  localStorage.removeItem('pulseprice_pvz_address')
+  await applyRegionOrPvzUpdate(selectedRegion.value, null, null)
+}
+
+const selectDetailPvz = async (chosen) => {
+  if (!chosen) return
+  detailPvzSearched.value = false
+  await applyRegionOrPvzUpdate(selectedRegion.value, chosen.dest, chosen.address)
+}
+
+const applyRegionOrPvzUpdate = async (regCode, customDest, pvzAddress) => {
   if (!product.value) return
   updatingRegion.value = true
   try {
-    localStorage.setItem('pulseprice_region_code', selectedRegion.value)
+    localStorage.setItem('pulseprice_region_code', regCode)
+    if (customDest) localStorage.setItem('pulseprice_pvz_dest', String(customDest))
+    if (pvzAddress) localStorage.setItem('pulseprice_pvz_address', pvzAddress)
     await api.post(`/products/${product.value.id}/region`, {
-      region_code: selectedRegion.value,
+      region_code: regCode,
+      custom_dest: customDest || undefined,
+      pvz_address: pvzAddress || undefined,
     })
     await loadCoreData()
   } finally {

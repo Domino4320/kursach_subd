@@ -159,23 +159,51 @@ WB_GEO_ZONES: dict[str, DeliveryGeoZone] = {
 DEFAULT_GEO_CODE = "by_minsk"
 
 
-def resolve_geo_zone(region_code: Optional[str] = None, custom_dest: Optional[int] = None) -> DeliveryGeoZone:
-    """Возвращает объект гео-зоны/ПВЗ по коду региона или кастомному dest."""
+def resolve_geo_zone(
+    region_code: Optional[str] = None,
+    custom_dest: Optional[int] = None,
+    pvz_address: Optional[str] = None,
+) -> DeliveryGeoZone:
+    """Возвращает объект гео-зоны/ПВЗ по коду региона, конкретному адресу ПВЗ или кастомному dest."""
+    base_zone = WB_GEO_ZONES.get(region_code or "") if region_code else None
     if custom_dest is not None:
+        if pvz_address and pvz_address.strip():
+            clean_addr = pvz_address.strip()
+            country = base_zone.country if base_zone else "ПВЗ маркетплейса"
+            city = base_zone.city if base_zone else clean_addr.split(",")[0].replace("г.", "").strip()
+            return DeliveryGeoZone(
+                code=base_zone.code if base_zone else "custom",
+                country=country,
+                city=city,
+                pvz_label=clean_addr,
+                wb_dest=custom_dest,
+                latitude=base_zone.latitude if base_zone else 53.9045,
+                longitude=base_zone.longitude if base_zone else 27.5615,
+            )
         for z in WB_GEO_ZONES.values():
             if z.wb_dest == custom_dest:
                 return z
         return DeliveryGeoZone(
-            code="custom",
-            country="Пользовательский ПВЗ",
-            city=f"dest={custom_dest}",
+            code=base_zone.code if base_zone else "custom",
+            country=base_zone.country if base_zone else "Пользовательский ПВЗ",
+            city=base_zone.city if base_zone else f"dest={custom_dest}",
             pvz_label=f"ПВЗ Wildberries (dest={custom_dest})",
             wb_dest=custom_dest,
-            latitude=53.9045,
-            longitude=27.5615,
+            latitude=base_zone.latitude if base_zone else 53.9045,
+            longitude=base_zone.longitude if base_zone else 27.5615,
         )
-    if region_code and region_code in WB_GEO_ZONES:
-        return WB_GEO_ZONES[region_code]
+    if base_zone:
+        if pvz_address and pvz_address.strip():
+            return DeliveryGeoZone(
+                code=base_zone.code,
+                country=base_zone.country,
+                city=base_zone.city,
+                pvz_label=pvz_address.strip(),
+                wb_dest=base_zone.wb_dest,
+                latitude=base_zone.latitude,
+                longitude=base_zone.longitude,
+            )
+        return base_zone
     return WB_GEO_ZONES[DEFAULT_GEO_CODE]
 
 

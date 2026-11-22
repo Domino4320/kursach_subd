@@ -436,7 +436,8 @@ async def admin_force_reparse_and_flush_cache(
 
         saved_specs = prod.specs_json if isinstance(prod.specs_json, dict) else {}
         saved_region = saved_specs.get("region_code")
-        saved_dest = saved_specs.get("wb_dest") if saved_region == "custom" else None
+        saved_dest = saved_specs.get("wb_dest")
+        saved_pvz = saved_specs.get("pvz_label")
 
         scraped = await AntiBotMarketplaceScraper.scrape_product(
             prod.marketplace.code,
@@ -445,7 +446,16 @@ async def admin_force_reparse_and_flush_cache(
             fallback_title=prod.title,
             region_code=saved_region,
             custom_dest=saved_dest,
+            pvz_address=saved_pvz,
         )
+        if scraped.http_status == 200:
+            prod.specs_json = scraped.specs
+            prod.rating = scraped.rating
+            prod.reviews_count = scraped.reviews_count
+            if scraped.title and not scraped.title.startswith("Товар "):
+                prod.title = scraped.title
+            if scraped.image_url and "placehold.co" not in scraped.image_url:
+                prod.image_url = scraped.image_url
         new_price = scraped.current_price
         if payload.simulate_price_drop_pct > 0:
             new_price = Decimal(

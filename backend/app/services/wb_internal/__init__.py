@@ -10,6 +10,10 @@ from app.services.wb_internal.dto import (
 )
 from app.services.wb_internal.fetcher import WBHttpFetcher
 from app.services.wb_internal.parser import WBParser
+from app.services.wb_internal.pvz_service import (
+    get_live_marketplace_currency_rates,
+    search_pickup_points,
+)
 from app.services.wb_internal.worker import (
     WBWorker,
     build_wb_v4_detail_url,
@@ -30,6 +34,8 @@ __all__ = [
     "WBWorker",
     "build_wb_v4_detail_url",
     "fetch_wb_card_via_internal_api",
+    "get_live_marketplace_currency_rates",
     "get_shared_wb_collector",
     "resolve_geo_zone",
+    "search_pickup_points",
 ]

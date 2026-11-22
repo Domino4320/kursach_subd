@@ -9,14 +9,19 @@ class TrackProductRequest(BaseModel):
     marketplace_code: Optional[str] = Field(default=None, description="'wb' или 'ozon', если не передан url")
     article: Optional[str] = Field(default=None, description="Артикул товара, если не передан url")
     region_code: Optional[str] = Field(
-        default="by_minsk",
+        default=None,
         description="Код гео-зоны / ПВЗ для точного расчета цены и логистики (например: by_minsk, ru_moscow)",
     )
     custom_dest: Optional[int] = Field(
         default=None,
-        description="Произвольный код ПВЗ/региона Wildberries (dest), если выбран нестандартный пункт выдачи",
+        description="Конкретный код ПВЗ Wildberries (dest), если выбран конкретный пункт выдачи",
+    )
+    pvz_address: Optional[str] = Field(
+        default=None,
+        description="Точный адрес выбранного ПВЗ (например: Минск, улица Притыцкого 77)",
     )
     target_price: Optional[float] = Field(default=None, ge=0, description="Желаемая целевая цена для алерта")
+    initial_price: Optional[float] = Field(default=None, ge=1, description="Текущая цена с карточки Ozon (опционально)")
     notify_on_restock: bool = True
     custom_note: Optional[str] = Field(default=None, max_length=255)
 
@@ -24,6 +29,7 @@ class TrackProductRequest(BaseModel):
 class ChangeRegionRequest(BaseModel):
     region_code: Optional[str] = Field(default="by_minsk")
     custom_dest: Optional[int] = Field(default=None)
+    pvz_address: Optional[str] = Field(default=None)
 
 
 class UpdateTrackingRequest(BaseModel):
@@ -32,6 +38,8 @@ class UpdateTrackingRequest(BaseModel):
     is_active: Optional[bool] = None
     custom_note: Optional[str] = Field(default=None, max_length=255)
     region_code: Optional[str] = Field(default=None, description="Новый код ПВЗ/города для пересчета цены")
+    custom_dest: Optional[int] = Field(default=None)
+    pvz_address: Optional[str] = Field(default=None)
 
 
 class TrackedProductItemOut(BaseModel):
@@ -65,6 +73,7 @@ class TrackedProductItemOut(BaseModel):
     delivery_city: Optional[str] = None
     delivery_country: Optional[str] = None
     wb_dest: Optional[int] = None
+    currency_prices: Optional[dict] = None
     last_parsed_at: Optional[datetime] = None
     tracked_since: datetime
 
