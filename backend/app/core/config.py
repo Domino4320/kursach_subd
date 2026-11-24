@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     YANDEX_FOLDER_ID: str = ""
     LLM_API_KEY: str = ""
     LLM_API_BASE_URL: str = "https://api.mistral.ai/v1"
-    LLM_MODEL: str = "mistral-small-latest"
+    LLM_MODEL: str = "open-mistral-7b"
 
     PAYMENT_WEBHOOK_SECRET: str = "whsec_pulseprice_emulator_hmac_secret_2026"
     FRONTEND_BASE_URL: str = "http://localhost:5173"

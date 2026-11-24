@@ -8,7 +8,7 @@
         </p>
       </div>
       <router-link to="/app/settings" class="btn-secondary !text-xs">
-        Настроить Telegram и Webhook
+        Настроить Telegram
       </router-link>
     </div>
 

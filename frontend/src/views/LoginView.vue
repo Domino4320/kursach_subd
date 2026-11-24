@@ -134,51 +134,9 @@
 
         <div
           v-else
-          class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/80 text-xs text-amber-900 dark:text-amber-200 space-y-3"
+          class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-700 text-xs text-slate-600 dark:text-slate-300"
         >
-          <div class="font-semibold text-amber-800 dark:text-amber-300">
-            Настройка SMTP для отправки реального письма на {{ email }}
-          </div>
-          <p class="text-[11px] leading-relaxed">
-            {{ smtpError || 'Для отправки реальных писем укажите почту отправителя и пароль приложения (App Password от Gmail, Яндекс или Mail.ru).' }}
-          </p>
-
-          <div class="grid grid-cols-1 sm:grid-cols-3 gap-2 pt-1">
-            <input
-              v-model="smtpForm.host"
-              type="text"
-              placeholder="smtp.gmail.com"
-              class="input-field !py-1.5 !text-xs sm:col-span-2"
-            />
-            <input
-              v-model.number="smtpForm.port"
-              type="number"
-              placeholder="465"
-              class="input-field !py-1.5 !text-xs"
-            />
-          </div>
-          <div class="grid grid-cols-1 gap-2">
-            <input
-              v-model="smtpForm.user"
-              type="email"
-              placeholder="Почта отправителя (например, your@gmail.com)"
-              class="input-field !py-1.5 !text-xs"
-            />
-            <input
-              v-model="smtpForm.password"
-              type="password"
-              placeholder="Пароль приложения (16 символов для Gmail / Yandex)"
-              class="input-field !py-1.5 !text-xs"
-            />
-          </div>
-          <button
-            type="button"
-            @click="saveSmtpAndResend"
-            :disabled="savingSmtp"
-            class="btn-secondary w-full !py-2 !text-xs font-semibold"
-          >
-            {{ savingSmtp ? 'Подключение к SMTP и отправка...' : 'Сохранить SMTP и отправить письмо с кодом' }}
-          </button>
+          Введите 6-значный код подтверждения, отправленный на <span class="font-semibold text-slate-900 dark:text-white">{{ email }}</span>.
         </div>
 
         <div>
@@ -228,14 +186,6 @@ const password = ref('')
 const fullName = ref('')
 const verificationCode = ref('')
 const emailSent = ref(false)
-const smtpError = ref('')
-const savingSmtp = ref(false)
-const smtpForm = reactive({
-  host: 'smtp.gmail.com',
-  port: 465,
-  user: '',
-  password: '',
-})
 const submitting = ref(false)
 const errorMsg = ref('')
 
@@ -277,8 +227,6 @@ const handleSubmit = async () => {
     } else {
       const res = await auth.register(email.value, fullName.value, password.value)
       emailSent.value = !!res.email_sent
-      smtpError.value = res.smtp_error || ''
-      if (!smtpForm.user) smtpForm.user = email.value
       verificationCode.value = ''
       step.value = 'verify'
     }
@@ -288,8 +236,6 @@ const handleSubmit = async () => {
       const parts = detail.split(':')
       const statusFlag = parts[1] || ''
       emailSent.value = statusFlag === 'SENT'
-      smtpError.value = statusFlag === 'SENT' ? '' : parts.slice(2).join(':')
-      if (!smtpForm.user) smtpForm.user = email.value
       verificationCode.value = ''
       step.value = 'verify'
       errorMsg.value = statusFlag === 'SENT' ? parts.slice(2).join(':') : ''
@@ -321,31 +267,8 @@ const handleResend = async () => {
   try {
     const res = await auth.resendVerification(email.value)
     emailSent.value = !!res.email_sent
-    smtpError.value = res.smtp_error || ''
   } catch (err) {
     errorMsg.value = err.response?.data?.detail || 'Не удалось отправить код повторно'
-  }
-}
-
-const saveSmtpAndResend = async () => {
-  errorMsg.value = ''
-  smtpError.value = ''
-  savingSmtp.value = true
-  try {
-    await api.post('/auth/smtp-config', {
-      host: smtpForm.host,
-      port: smtpForm.port,
-      user: smtpForm.user,
-      password: smtpForm.password,
-      from_name: 'PulsePrice',
-    })
-    const res = await auth.resendVerification(email.value)
-    emailSent.value = !!res.email_sent
-    smtpError.value = res.smtp_error || ''
-  } catch (err) {
-    smtpError.value = err.response?.data?.detail || 'Ошибка сохранения настроек SMTP'
-  } finally {
-    savingSmtp.value = false
   }
 }
 </script>

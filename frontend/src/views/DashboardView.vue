@@ -77,7 +77,7 @@
           </span>
         </div>
         <div class="text-xs text-slate-500 dark:text-slate-400 mt-2">
-          Мгновенные алерты при падении цены
+          Мгновенные уведомления при падении цены
         </div>
         <router-link to="/app/settings" class="text-xs text-[#B0841D] dark:text-[#E5B94C] font-semibold hover:underline mt-2 inline-block">
           Настроить каналы →
@@ -163,16 +163,14 @@
         </div>
 
         <!-- Отображение текущего ПВЗ Wildberries и ссылка на настройки -->
-        <div class="pt-1 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#ECEEF2]/70 dark:bg-[#10141A] border border-[#D0D5DD] dark:border-[#262E3A] text-xs">
-          <div class="flex flex-wrap items-center gap-x-4 gap-y-1 min-w-0">
-            <div class="truncate">
-              <span class="text-slate-400 mr-1">ПВЗ Wildberries:</span>
-              <span class="font-medium text-[#151922] dark:text-white">📍 {{ currentWbPvzLabel }}</span>
-            </div>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#ECEEF2]/70 dark:bg-[#10141A] border border-[#D0D5DD] dark:border-[#262E3A] text-xs">
+          <div class="flex items-center gap-1.5 min-w-0 leading-none">
+            <span class="text-slate-400 shrink-0">ПВЗ Wildberries:</span>
+            <span class="font-medium text-[#151922] dark:text-white truncate">📍 {{ currentWbPvzLabel }}</span>
           </div>
           <router-link
             to="/app/settings"
-            class="text-[#B0841D] dark:text-[#E5B94C] font-semibold hover:underline shrink-0"
+            class="inline-flex items-center text-[#B0841D] dark:text-[#E5B94C] font-semibold hover:underline shrink-0 leading-none"
           >
             Изменить ПВЗ в настройках →
           </router-link>

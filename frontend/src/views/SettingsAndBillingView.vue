@@ -6,7 +6,7 @@
         Настройки профиля и интеграций
       </h1>
       <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
-        Подключите уведомления в Telegram, настройте внешний Webhook и управляйте параметрами аккаунта
+        Подключите уведомления в Telegram и управляйте параметрами аккаунта
       </p>
     </div>
 
@@ -204,15 +204,27 @@
           </div>
         </div>
 
-        <span
-          class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold shrink-0"
-          :class="auth.user?.telegram_linked
-            ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60'
-            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'"
-        >
-          <span class="w-2 h-2 rounded-full" :class="auth.user?.telegram_linked ? 'bg-emerald-500' : 'bg-slate-400'"></span>
-          {{ auth.user?.telegram_linked ? `Подключен (ID: ${auth.user.telegram_chat_id})` : 'Не подключен' }}
-        </span>
+        <div class="flex items-center gap-2">
+          <span
+            class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold shrink-0"
+            :class="auth.user?.telegram_linked
+              ? 'bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60'
+              : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400'"
+          >
+            <span class="w-2 h-2 rounded-full" :class="auth.user?.telegram_linked ? 'bg-emerald-500' : 'bg-slate-400'"></span>
+            {{ auth.user?.telegram_linked ? `Подключен (ID: ${auth.user.telegram_chat_id})` : 'Не подключен' }}
+          </span>
+
+          <button
+            v-if="auth.user?.telegram_linked"
+            @click="unlinkTelegram"
+            :disabled="unlinkingTg"
+            type="button"
+            class="px-2.5 py-1 rounded-full text-xs font-medium text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/60 border border-rose-200 dark:border-rose-900/60 hover:bg-rose-100 dark:hover:bg-rose-900/80 transition-colors"
+          >
+            {{ unlinkingTg ? 'Отвязка...' : 'Отвязать' }}
+          </button>
+        </div>
       </div>
 
       <!-- Шаг 1: Генерация одноразового токена для бота -->
@@ -222,7 +234,7 @@
             Способ 1: Быстрая привязка через код
           </div>
           <p class="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            Сгенерируйте персональный код привязки и отправьте его нашему Telegram-боту командой <code class="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-700 text-slate-800 dark:text-slate-200">/start КОД</code>.
+            Сгенерируйте персональный код привязки. Команда автоматически скопируется в буфер обмена — отправьте её нашему Telegram-боту:
           </p>
           <div class="flex items-center gap-3">
             <button @click="generateToken" :disabled="loadingToken" class="btn-primary text-xs py-2 px-4">
@@ -230,10 +242,42 @@
             </button>
           </div>
 
-          <div v-if="tgTokenData" class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800/60 space-y-2">
-            <div class="text-xs text-slate-500 dark:text-slate-400">Отправьте боту следующую команду:</div>
-            <div class="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 select-all break-all">
-              {{ tgTokenData.command_to_send }}
+          <div v-if="tgTokenData" class="p-3.5 rounded-xl bg-white dark:bg-slate-900 border border-indigo-200 dark:border-indigo-800/60 space-y-2.5">
+            <div class="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
+              <span>Отправьте боту команду:</span>
+              <span v-if="copySuccess" class="text-emerald-600 dark:text-emerald-400 font-semibold flex items-center gap-1 text-[11px]">
+                <Check class="w-3.5 h-3.5" />
+                Скопировано в буфер!
+              </span>
+            </div>
+
+            <div
+              @click="copyCommand(tgTokenData.command_to_send)"
+              title="Нажмите, чтобы скопировать в буфер"
+              class="group cursor-pointer p-2.5 rounded-lg bg-indigo-50/60 dark:bg-indigo-950/40 border border-indigo-100 dark:border-indigo-900/60 flex items-center justify-between gap-2 hover:bg-indigo-100/60 dark:hover:bg-indigo-900/40 transition-colors"
+            >
+              <code class="font-mono text-xs font-bold text-indigo-600 dark:text-indigo-400 select-all break-all">
+                {{ tgTokenData.command_to_send }}
+              </code>
+              <button
+                type="button"
+                @click.stop="copyCommand(tgTokenData.command_to_send)"
+                class="shrink-0 text-indigo-600 dark:text-indigo-400 text-xs flex items-center gap-1 font-medium hover:underline"
+              >
+                <Copy class="w-3.5 h-3.5" />
+                <span>{{ copySuccess ? 'Скопировано' : 'Копировать' }}</span>
+              </button>
+            </div>
+
+            <div class="pt-0.5">
+              <a
+                v-if="tgTokenData.deep_link_url"
+                :href="tgTokenData.deep_link_url"
+                target="_blank"
+                class="inline-flex items-center gap-1.5 text-xs text-indigo-600 dark:text-indigo-400 font-semibold hover:underline"
+              >
+                Открыть бота сразу в Telegram →
+              </a>
             </div>
           </div>
         </div>
@@ -269,76 +313,12 @@
         </div>
       </div>
     </div>
-
-    <!-- Настройка внешнего Webhook -->
-    <div class="saas-card p-6 space-y-4">
-      <div>
-        <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Интеграция по Webhook</h2>
-        <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-          Укажите URL вашего сервера, чтобы автоматически получать POST-уведомления в формате JSON при изменении цен.
-        </p>
-      </div>
-
-      <form @submit.prevent="saveWebhook" class="flex flex-col sm:flex-row gap-3">
-        <input
-          v-model="webhookUrl"
-          type="url"
-          required
-          placeholder="https://your-domain.com/api/price-webhook"
-          class="input-field flex-1"
-        />
-        <button type="submit" :disabled="savingWebhook" class="btn-primary shrink-0">
-          {{ savingWebhook ? 'Сохранение...' : 'Сохранить URL' }}
-        </button>
-      </form>
-    </div>
-
-    <!-- Настройка SMTP для отправки писем -->
-    <div class="saas-card p-6 space-y-4">
-      <div class="flex flex-wrap items-center justify-between gap-2">
-        <div>
-          <h2 class="text-lg font-semibold text-slate-900 dark:text-white">Почтовый сервер (SMTP) для подтверждения Email</h2>
-          <p class="text-sm text-slate-500 dark:text-slate-400 mt-0.5">
-            Настройки реальной отправки 6-значных кодов подтверждения при регистрации новых пользователей (Gmail / Яндекс / Mail.ru).
-          </p>
-        </div>
-        <span
-          :class="smtpConfigured ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300' : 'bg-amber-50 text-amber-700 dark:bg-amber-950/60 dark:text-amber-300'"
-          class="px-3 py-1 rounded-full text-xs font-semibold"
-        >
-          {{ smtpConfigured ? `Настроен (${smtpForm.user})` : 'Не настроен' }}
-        </span>
-      </div>
-
-      <form @submit.prevent="saveSmtpSettings" class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-        <div class="sm:col-span-3">
-          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">SMTP Хост</label>
-          <input v-model="smtpForm.host" type="text" required placeholder="smtp.gmail.com" class="input-field !py-2 !text-xs" />
-        </div>
-        <div class="sm:col-span-2">
-          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Порт</label>
-          <input v-model.number="smtpForm.port" type="number" required placeholder="465" class="input-field !py-2 !text-xs" />
-        </div>
-        <div class="sm:col-span-3">
-          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Email отправителя</label>
-          <input v-model="smtpForm.user" type="email" required placeholder="you@gmail.com" class="input-field !py-2 !text-xs" />
-        </div>
-        <div class="sm:col-span-2">
-          <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Пароль приложения</label>
-          <input v-model="smtpForm.password" type="password" required placeholder="16 символов" class="input-field !py-2 !text-xs" />
-        </div>
-        <div class="sm:col-span-2">
-          <button type="submit" :disabled="savingSmtp" class="btn-primary w-full !py-2 !text-xs">
-            {{ savingSmtp ? '...' : 'Сохранить SMTP' }}
-          </button>
-        </div>
-      </form>
-    </div>
   </div>
 </template>
 
 <script setup>
 import { ref, reactive, onMounted } from 'vue'
+import { Copy, Check } from 'lucide-vue-next'
 import { useAuthStore } from '../stores/auth'
 import api from '../api/client'
 
@@ -348,18 +328,43 @@ const tgTokenData = ref(null)
 const loadingToken = ref(false)
 const directChatId = ref('')
 const directUsername = ref('')
-const webhookUrl = ref('')
-const savingWebhook = ref(false)
-const smtpConfigured = ref(false)
-const savingSmtp = ref(false)
-const smtpForm = reactive({
-  host: 'smtp.gmail.com',
-  port: 465,
-  user: '',
-  password: '',
-})
+const copySuccess = ref(false)
+const unlinkingTg = ref(false)
 const msg = ref('')
 const err = ref('')
+
+async function copyCommand(cmd) {
+  if (!cmd) return
+  try {
+    await navigator.clipboard.writeText(cmd)
+    copySuccess.value = true
+    setTimeout(() => {
+      copySuccess.value = false
+    }, 3000)
+  } catch (e) {
+    console.error('Clipboard copy error:', e)
+  }
+}
+
+async function unlinkTelegram() {
+  if (!auth.user?.telegram_chat_id) return
+  if (!confirm('Вы уверены, что хотите отвязать Telegram? Уведомления перестанут поступать.')) return
+  unlinkingTg.value = true
+  err.value = ''
+  msg.value = ''
+  try {
+    await api.post('/auth/telegram/unlink', {
+      telegram_chat_id: String(auth.user.telegram_chat_id).trim(),
+    })
+    await auth.fetchMe()
+    tgTokenData.value = null
+    msg.value = 'Telegram успешно отвязан от вашего аккаунта!'
+  } catch (e) {
+    err.value = e.response?.data?.detail || 'Не удалось отвязать Telegram'
+  } finally {
+    unlinkingTg.value = false
+  }
+}
 
 const regionsList = ref([
   { code: 'by_minsk', country: 'Беларусь', city: 'Минск' },
@@ -476,6 +481,8 @@ async function generateToken() {
   try {
     const { data } = await api.post('/auth/telegram/bind-token')
     tgTokenData.value = data
+    // Автоматически копируем команду в буфер обмена при получении
+    await copyCommand(data.command_to_send)
   } catch (e) {
     err.value = e.response?.data?.detail || 'Не удалось создать код привязки'
   } finally {
@@ -503,49 +510,9 @@ async function confirmTelegramDirect() {
   }
 }
 
-async function saveWebhook() {
-  savingWebhook.value = true
-  err.value = ''
-  msg.value = ''
-  try {
-    await api.post('/auth/webhook/configure', {
-      webhook_url: webhookUrl.value,
-      is_enabled: true,
-    })
-    await auth.fetchMe()
-    msg.value = 'Настройки Webhook успешно сохранены!'
-  } catch (e) {
-    err.value = e.response?.data?.detail || 'Ошибка при сохранении Webhook'
-  } finally {
-    savingWebhook.value = false
-  }
-}
-
-async function saveSmtpSettings() {
-  savingSmtp.value = true
-  err.value = ''
-  msg.value = ''
-  try {
-    const { data } = await api.post('/auth/smtp-config', {
-      host: smtpForm.host,
-      port: smtpForm.port,
-      user: smtpForm.user,
-      password: smtpForm.password,
-      from_name: 'PulsePrice',
-    })
-    smtpConfigured.value = data.configured
-    msg.value = `SMTP-сервер (${data.host}) успешно сохранен для отправки писем подтверждения!`
-  } catch (e) {
-    err.value = e.response?.data?.detail || 'Ошибка при сохранении настроек SMTP'
-  } finally {
-    savingSmtp.value = false
-  }
-}
-
 onMounted(async () => {
   await auth.fetchMe()
   hydratePvzFromUser()
-  webhookUrl.value = auth.user?.webhook_url || ''
   if (auth.user?.telegram_chat_id) {
     directChatId.value = auth.user.telegram_chat_id
   }
@@ -554,13 +521,6 @@ onMounted(async () => {
     if (Array.isArray(data) && data.length > 0) {
       regionsList.value = data
     }
-  } catch (_) {}
-  try {
-    const { data } = await api.get('/auth/smtp-status')
-    smtpConfigured.value = data.configured
-    if (data.host) smtpForm.host = data.host
-    if (data.port) smtpForm.port = data.port
-    if (data.user) smtpForm.user = data.user
   } catch (_) {}
 })
 </script>

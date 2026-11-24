@@ -120,6 +120,10 @@ class TelegramConfirmRequest(BaseModel):
     telegram_username: Optional[str] = None
 
 
+class TelegramUnlinkRequest(BaseModel):
+    telegram_chat_id: str = Field(..., min_length=3, max_length=64)
+
+
 class WebhookConfigureRequest(BaseModel):
     webhook_url: str = Field(..., min_length=8, max_length=512)
     is_enabled: bool = True

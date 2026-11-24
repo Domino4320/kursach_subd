@@ -5,7 +5,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from jose import JWTError, jwt
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -39,6 +39,7 @@ from app.schemas.auth import (
     SmtpStatusOut,
     TelegramBindTokenOut,
     TelegramConfirmRequest,
+    TelegramUnlinkRequest,
     UpdatePvzSettingsRequest,
     UserProfileOut,
     VerifyEmailRequest,
@@ -467,6 +468,16 @@ async def confirm_telegram_binding(
 
     user_id = int(user_id_str)
     await redis.delete(redis_key)
+    clean_chat_id = payload.telegram_chat_id.strip()
+
+    # Перепривязка: если этот chat_id был ранее привязан к другому аккаунту, отвязываем его от старого
+    await db.execute(
+        delete(UserNotificationChannel).where(
+            UserNotificationChannel.channel_type == "telegram",
+            UserNotificationChannel.destination == clean_chat_id,
+            UserNotificationChannel.user_id != user_id,
+        )
+    )
 
     existing_res = await db.execute(
         select(UserNotificationChannel).where(
@@ -476,7 +487,7 @@ async def confirm_telegram_binding(
     )
     channel = existing_res.scalar_one_or_none()
     if channel:
-        channel.destination = payload.telegram_chat_id.strip()
+        channel.destination = clean_chat_id
         channel.is_enabled = True
         channel.is_verified = True
         channel.channel_metadata = {"username": payload.telegram_username or "telegram_user"}
@@ -484,7 +495,7 @@ async def confirm_telegram_binding(
         channel = UserNotificationChannel(
             user_id=user_id,
             channel_type="telegram",
-            destination=payload.telegram_chat_id.strip(),
+            destination=clean_chat_id,
             channel_metadata={"username": payload.telegram_username or "telegram_user"},
             is_verified=True,
             is_enabled=True,
@@ -497,8 +508,8 @@ async def confirm_telegram_binding(
             event_type="TELEGRAM_ACCOUNT_LINKED",
             severity="INFO",
             entity_type="notification_channel",
-            entity_id=payload.telegram_chat_id.strip(),
-            description=f"Привязан Telegram-аккаунт (chat_id={payload.telegram_chat_id})",
+            entity_id=clean_chat_id,
+            description=f"Привязан Telegram-аккаунт (chat_id={clean_chat_id})",
         )
     )
     await db.commit()
@@ -506,8 +517,59 @@ async def confirm_telegram_binding(
     return {
         "status": "linked",
         "user_id": user_id,
-        "telegram_chat_id": payload.telegram_chat_id.strip(),
+        "telegram_chat_id": clean_chat_id,
         "message": "Telegram-аккаунт успешно подключен для получения уведомлений.",
+    }
+
+
+@router.get("/telegram/status")
+async def get_telegram_status(
+    chat_id: Optional[str] = None,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    if not chat_id:
+        return {"linked": False, "detail": "chat_id не указан"}
+    
+    clean_chat_id = chat_id.strip()
+    res = await db.execute(
+        select(UserNotificationChannel, User)
+        .join(User, User.id == UserNotificationChannel.user_id)
+        .where(
+            UserNotificationChannel.channel_type == "telegram",
+            UserNotificationChannel.destination == clean_chat_id,
+            UserNotificationChannel.is_enabled == True,
+        )
+    )
+    row = res.first()
+    if not row:
+        return {"linked": False}
+    channel, user = row
+    return {
+        "linked": True,
+        "user_id": user.id,
+        "email": user.email,
+        "full_name": user.full_name,
+        "username": (channel.channel_metadata or {}).get("username"),
+    }
+
+
+@router.post("/telegram/unlink")
+async def unlink_telegram_binding(
+    payload: TelegramUnlinkRequest,
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    clean_chat_id = payload.telegram_chat_id.strip()
+    res = await db.execute(
+        delete(UserNotificationChannel).where(
+            UserNotificationChannel.channel_type == "telegram",
+            UserNotificationChannel.destination == clean_chat_id,
+        )
+    )
+    await db.commit()
+    return {
+        "status": "unlinked",
+        "telegram_chat_id": clean_chat_id,
+        "message": "Telegram-аккаунт успешно отвязан от получения уведомлений.",
     }
 
 
