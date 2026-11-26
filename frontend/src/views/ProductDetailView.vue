@@ -338,14 +338,33 @@
       <div v-if="activeTab === 'alternatives'" class="saas-card p-6 space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
-            <h2 class="text-lg font-bold text-slate-900 dark:text-white">Более выгодные аналоги в категории</h2>
-            <p class="text-xs text-slate-500 mt-0.5">
-              Подборка похожих товаров с более высоким индексом выгоды (соотношение цены, рейтинга и числа отзывов)
+            <h2 class="text-lg font-bold text-slate-900 dark:text-white">Подборка аналогов в категории</h2>
+            <p class="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-x-2 gap-y-1">
+              <span>Похожие товары на маркетплейсе, отсортированные по индексу выгоды (0–100) с учетом цены, рейтинга и отзывов.</span>
+              <router-link
+                to="/app/guide#benefit-index"
+                class="text-indigo-600 dark:text-indigo-400 hover:underline font-semibold inline-flex items-center gap-1"
+              >
+                Как считается индекс? Справочник ↗
+              </router-link>
             </p>
           </div>
           <button @click="loadAlternatives" :disabled="loadingAlt" class="btn-secondary !text-xs">
             {{ loadingAlt ? 'Поиск...' : 'Обновить подборку' }}
           </button>
+        </div>
+
+        <!-- Индикатор пункта выдачи (ПВЗ) для аналогов -->
+        <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 text-xs">
+          <div class="flex items-center gap-2 truncate">
+            <span class="text-indigo-600 dark:text-indigo-400 font-semibold">📍 ПВЗ доставки:</span>
+            <span class="font-medium text-slate-800 dark:text-slate-200 truncate">
+              {{ altPvzLabel || product.pvz_label || `${product.delivery_country || ''}, ${product.delivery_city || ''}` || 'Пункт выдачи заказа' }}
+            </span>
+          </div>
+          <span class="text-[11px] text-slate-400 shrink-0">
+            Цены всех аналогов приведены к данному ПВЗ
+          </span>
         </div>
 
         <div v-if="altError" class="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 text-xs text-amber-800 dark:text-amber-200">
@@ -360,41 +379,93 @@
           <div
             v-for="cand in alternatives"
             :key="cand.candidate_id || cand.article"
-            class="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4"
+            class="p-4 rounded-xl border border-slate-200 dark:border-slate-800 flex items-center justify-between gap-4 hover:border-indigo-300 dark:hover:border-indigo-800 transition-colors"
           >
-            <div class="min-w-0 flex-1">
-              <div class="flex items-center gap-2 text-xs text-slate-400 mb-1">
-                <span class="uppercase font-semibold text-indigo-600">{{ cand.marketplace_code }}</span>
-                <span>#{{ cand.article }}</span>
-                <span>• ★ {{ cand.rating }} ({{ cand.reviews_count }})</span>
-              </div>
-              <router-link
-                v-if="cand.candidate_id || cand.product_id"
-                :to="`/app/product/${cand.candidate_id || cand.product_id}`"
-                class="font-semibold text-sm text-slate-900 dark:text-white hover:text-indigo-600 block truncate"
-              >
-                {{ cand.title }}
-              </router-link>
-              <a
-                v-else
-                :href="cand.url"
-                target="_blank"
-                rel="noopener"
-                class="font-semibold text-sm text-slate-900 dark:text-white hover:text-indigo-600 block truncate"
-              >
-                {{ cand.title }} ↗
-              </a>
-              <div class="text-xs text-emerald-600 dark:text-emerald-400 font-medium mt-1">
-                Индекс выгоды: {{ cand.candidate_value_score ?? cand.benefit_index }}
-                <span v-if="cand.source_value_score"> (исходный: {{ cand.source_value_score }})</span>
+            <div class="flex items-center gap-3 min-w-0 flex-1">
+              <img
+                v-if="cand.image_url"
+                :src="cand.image_url"
+                :alt="cand.title"
+                @error="onImgError"
+                class="w-14 h-18 sm:w-16 sm:h-20 object-cover rounded-xl border border-slate-200 dark:border-slate-800 bg-white shrink-0"
+              />
+              <div class="min-w-0 flex-1">
+                <div class="flex items-center gap-2 text-xs text-slate-400 mb-1">
+                  <span class="uppercase font-semibold text-indigo-600">{{ cand.marketplace_code }}</span>
+                  <span>#{{ cand.article }}</span>
+                  <span v-if="cand.brand" class="font-medium text-slate-600 dark:text-slate-300">• {{ cand.brand }}</span>
+                  <span>• ★ {{ cand.rating }} ({{ cand.reviews_count }})</span>
+                </div>
+                <router-link
+                  v-if="cand.candidate_id || cand.product_id"
+                  :to="`/app/product/${cand.candidate_id || cand.product_id}`"
+                  class="font-semibold text-sm text-slate-900 dark:text-white hover:text-indigo-600 block truncate"
+                >
+                  {{ cand.title }}
+                </router-link>
+                <a
+                  v-else
+                  :href="cand.url"
+                  target="_blank"
+                  rel="noopener"
+                  class="font-semibold text-sm text-slate-900 dark:text-white hover:text-indigo-600 block truncate"
+                >
+                  {{ cand.title }} ↗
+                </a>
+                <div class="flex flex-wrap items-center gap-2 mt-1.5 text-xs">
+                  <span
+                    class="inline-flex items-center gap-1 px-2 py-0.5 rounded-md font-semibold text-[11px]"
+                    :class="getBenefitBadgeClass(cand.candidate_value_score ?? cand.benefit_index)"
+                    title="Шкала 0–100: ≥70 Отличная выгода, 55–69 Выгоднее, 40–54 Сопоставимо, <40 Низкая выгода"
+                  >
+                    Индекс выгоды: {{ cand.candidate_value_score ?? cand.benefit_index }}/100
+                    <span v-if="cand.benefit_label" class="font-normal opacity-90">· {{ cand.benefit_label }}</span>
+                  </span>
+                  <span v-if="cand.pvz_label || product.pvz_label" class="text-[11px] text-slate-400 truncate max-w-[200px]" :title="cand.pvz_label || product.pvz_label">
+                    📍 {{ cand.pvz_label || product.pvz_label }}
+                  </span>
+                </div>
               </div>
             </div>
 
             <div class="text-right shrink-0">
-              <div class="text-base font-bold text-slate-900 dark:text-white">{{ formatRub(cand.current_price) }}</div>
-              <div v-if="cand.price_saving_rub > 0" class="text-xs text-emerald-600 font-medium">
-                Дешевле на {{ formatRub(cand.price_saving_rub) }}
+              <div class="text-base font-bold text-slate-900 dark:text-white">
+                {{ formatRub(cand.current_price, cand, 'current') }}
+                <span v-if="cand.original_price && cand.original_price > cand.current_price" class="text-xs text-slate-400 line-through font-normal ml-1">
+                  {{ formatRub(cand.original_price, cand, 'original') }}
+                </span>
               </div>
+              <div v-if="cand.wallet_price" class="text-[11px] text-purple-600 dark:text-purple-400 font-medium">
+                Кошелек: {{ formatRub(cand.wallet_price, cand, 'wallet') }}
+              </div>
+              <div
+                v-if="getAnalogPriceDiff(cand).direction === 'cheaper'"
+                class="text-xs text-emerald-600 dark:text-emerald-400 font-medium"
+              >
+                Дешевле на {{ getAnalogPriceDiff(cand).formatted }}
+                <span v-if="getAnalogPriceDiff(cand).pct !== null"> ({{ getAnalogPriceDiff(cand).pct }}%)</span>
+              </div>
+              <div
+                v-else-if="getAnalogPriceDiff(cand).direction === 'pricier'"
+                class="text-xs text-rose-600 dark:text-rose-400 font-medium"
+              >
+                Дороже на {{ getAnalogPriceDiff(cand).formatted }}
+                <span v-if="getAnalogPriceDiff(cand).pct !== null"> (+{{ Math.abs(getAnalogPriceDiff(cand).pct) }}%)</span>
+              </div>
+              <div
+                v-else-if="getAnalogPriceDiff(cand).direction === 'same'"
+                class="text-xs text-slate-400 font-medium"
+              >
+                Та же цена
+              </div>
+              <button
+                v-if="!cand.candidate_id && !cand.product_id"
+                @click="trackAnalogProduct(cand)"
+                :disabled="trackingAnalogArt === cand.article"
+                class="mt-2 text-[11px] px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 font-medium transition-colors"
+              >
+                {{ trackingAnalogArt === cand.article ? 'Добавление...' : '+ Отслеживать' }}
+              </button>
             </div>
           </div>
         </div>
@@ -405,7 +476,7 @@
         <div>
           <h2 class="text-lg font-bold text-slate-900 dark:text-white">Экспорт истории цен и аналитики</h2>
           <p class="text-xs text-slate-500 mt-0.5">
-            Скачайте полный отчет с историей котировок, расчетной медианой и экстремумами за выбранный период ({{ periodDays }} дней)
+            Скачайте полный отчет с историей котировок, расчетной медианой и экстремумами за выбранный период ({{ periodDays }} дней, валюта: <strong>{{ currency }}</strong>)
           </p>
         </div>
 
@@ -436,7 +507,7 @@
 
 <script setup>
 import { useCurrency } from '../composables/useCurrency'
-const { formatPrice: formatRub } = useCurrency()
+const { currency, CURRENCIES, formatPrice: formatRub } = useCurrency()
 import { onMounted, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import api from '../api/client'
@@ -497,11 +568,67 @@ const loadingAlt = ref(false)
 const alternatives = ref([])
 const altMessage = ref('')
 const altError = ref('')
+const altPvzLabel = ref('')
+const trackingAnalogArt = ref('')
 
 const exportError = ref('')
 
 const onImgError = (e) => {
   e.target.src = 'https://placehold.co/300x360/e2e8f0/475569?text=Product'
+}
+
+const getBenefitBadgeClass = (score) => {
+  const s = Number(score ?? 0)
+  if (s >= 70) return 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/70 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60'
+  if (s >= 55) return 'bg-teal-50 text-teal-700 dark:bg-teal-950/70 dark:text-teal-300 border border-teal-200/70 dark:border-teal-800/60'
+  if (s >= 40) return 'bg-slate-100 text-slate-700 dark:bg-slate-800 dark:text-slate-300 border border-slate-200 dark:border-slate-700'
+  return 'bg-rose-50 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300 border border-rose-200/70 dark:border-rose-800/60'
+}
+
+const getAnalogPriceDiff = (cand) => {
+  if (!cand || !product.value) {
+    return { direction: 'none', formatted: '', pct: null }
+  }
+  const code = currency.value
+  const cfg = CURRENCIES[code] || CURRENCIES.RUB
+  const maxDigits = cfg.digits ?? (cfg.code === 'RUB' || cfg.code === 'KZT' ? 0 : 2)
+
+  const prodExact = product.value?.currency_prices?.[code]?.current
+  const candExact = cand?.currency_prices?.[code]?.current
+
+  let diffLocal = null
+  let pct = cand.price_diff_pct ?? null
+
+  if (prodExact > 0 && candExact > 0) {
+    diffLocal = Number(candExact) - Number(prodExact)
+    if (pct === null || pct === undefined) {
+      pct = Number(((diffLocal / Number(prodExact)) * 100).toFixed(1))
+    }
+  } else if (cand.price_diff_rub !== undefined && cand.price_diff_rub !== null) {
+    diffLocal = Number(cand.price_diff_rub) * cfg.rate
+  } else if (product.value.current_price > 0 && cand.current_price > 0) {
+    diffLocal = (Number(cand.current_price) - Number(product.value.current_price)) * cfg.rate
+  }
+
+  if (diffLocal === null || Number.isNaN(diffLocal)) {
+    return { direction: 'none', formatted: '', pct: null }
+  }
+
+  const absVal = Math.abs(diffLocal)
+  if (absVal < (maxDigits === 2 ? 0.01 : 1)) {
+    return { direction: 'same', formatted: '', pct: 0 }
+  }
+
+  const formatted = `${absVal.toLocaleString('ru-RU', {
+    minimumFractionDigits: maxDigits === 2 && cfg.code !== 'RUB' ? 2 : 0,
+    maximumFractionDigits: maxDigits,
+  })} ${cfg.symbol}`
+
+  return {
+    direction: diffLocal < 0 ? 'cheaper' : 'pricier',
+    formatted,
+    pct: pct !== null && pct !== undefined ? Number(pct) : null,
+  }
 }
 
 const searchDetailPvzList = async () => {
@@ -583,6 +710,11 @@ const applyRegionOrPvzUpdate = async (regCode, customDest, pvzAddress) => {
       pvz_address: pvzAddress || undefined,
     })
     await loadCoreData()
+    if (activeTab.value === 'alternatives') {
+      await loadAlternatives()
+    } else {
+      alternatives.value = []
+    }
   } finally {
     updatingRegion.value = false
   }
@@ -633,9 +765,16 @@ const loadAlternatives = async () => {
   altError.value = ''
   loadingAlt.value = true
   try {
-    const res = await api.get(`/analytics/${route.params.id}/alternatives`)
-    alternatives.value = res.data.alternatives
-    altMessage.value = res.data.message
+    const res = await api.get(`/analytics/${route.params.id}/alternatives`, {
+      params: {
+        region_code: selectedRegion.value || product.value?.region_code,
+        custom_dest: product.value?.wb_dest || (localStorage.getItem('pulseprice_pvz_dest') ? Number(localStorage.getItem('pulseprice_pvz_dest')) : undefined),
+        pvz_address: product.value?.pvz_label || localStorage.getItem('pulseprice_pvz_address') || undefined,
+      },
+    })
+    alternatives.value = Array.isArray(res.data.alternatives) ? res.data.alternatives : []
+    altMessage.value = res.data.message || ''
+    altPvzLabel.value = res.data.pvz_label || product.value?.pvz_label || ''
   } catch (err) {
     altError.value = err.response?.data?.detail || 'Поиск аналогов доступен на тарифе PRO'
   } finally {
@@ -643,17 +782,40 @@ const loadAlternatives = async () => {
   }
 }
 
+const trackAnalogProduct = async (cand) => {
+  if (!cand || !cand.article) return
+  trackingAnalogArt.value = cand.article
+  try {
+    const reg = cand.region_code || selectedRegion.value || product.value?.region_code || 'by_minsk'
+    const dest = cand.wb_dest !== undefined ? cand.wb_dest : product.value?.wb_dest
+    const addr = cand.pvz_label || product.value?.pvz_label
+    await api.post('/products/track', {
+      marketplace_code: cand.marketplace_code || 'wb',
+      article: cand.article,
+      region_code: reg,
+      custom_dest: dest !== undefined ? dest : undefined,
+      pvz_address: addr || undefined,
+    })
+    await loadAlternatives()
+  } catch (err) {
+    altError.value = err.response?.data?.detail || 'Не удалось добавить аналог в отслеживание'
+  } finally {
+    trackingAnalogArt.value = ''
+  }
+}
+
 const downloadExport = async (fmt) => {
   exportError.value = ''
   try {
+    const cur = currency.value || 'RUB'
     const res = await api.get(`/analytics/${route.params.id}/export`, {
-      params: { days: periodDays.value, fmt },
+      params: { days: periodDays.value, fmt, currency: cur },
       responseType: 'blob',
     })
     const url = window.URL.createObjectURL(new Blob([res.data]))
     const link = document.createElement('a')
     link.href = url
-    link.setAttribute('download', `pulseprice_${product.value.article}_${periodDays.value}d.${fmt}`)
+    link.setAttribute('download', `pulseprice_${product.value.article}_${periodDays.value}d_${cur.toLowerCase()}.${fmt}`)
     document.body.appendChild(link)
     link.click()
     link.remove()
@@ -673,6 +835,9 @@ watch(() => route.params.id, () => {
 })
 
 onMounted(() => {
+  if (route.query.tab && productTabs.some((t) => t.id === route.query.tab)) {
+    activeTab.value = String(route.query.tab)
+  }
   loadCoreData()
 })
 </script>

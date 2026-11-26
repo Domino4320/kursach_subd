@@ -611,10 +611,14 @@ END;
 $$;
 
 
--- 3.2. Функция №2: Поиск и ранжирование более выгодных аналогов по комплексному «Индексу выгоды» (Value Score) (UC-11)
+-- 3.2. Функция №2: Поиск и ранжирование более выгодных аналогов по комплексному «Индексу выгоды» (Value Score) и целевому ПВЗ (UC-11)
+DROP FUNCTION IF EXISTS fn_find_better_alternatives(BIGINT, INT);
+DROP FUNCTION IF EXISTS fn_find_better_alternatives(BIGINT, INT, BIGINT);
+
 CREATE OR REPLACE FUNCTION fn_find_better_alternatives(
     p_product_id BIGINT,
-    p_limit INT DEFAULT 5
+    p_limit INT DEFAULT 5,
+    p_pvz_dest BIGINT DEFAULT NULL
 )
 RETURNS TABLE (
     candidate_id BIGINT,
@@ -631,7 +635,9 @@ RETURNS TABLE (
     price_saving_rub NUMERIC(12, 2),
     price_saving_pct NUMERIC(6, 2),
     source_value_score NUMERIC(10, 2),
-    candidate_value_score NUMERIC(10, 2)
+    candidate_value_score NUMERIC(10, 2),
+    pvz_dest BIGINT,
+    pvz_label VARCHAR(512)
 )
 LANGUAGE plpgsql
 AS $$
@@ -641,14 +647,21 @@ DECLARE
     v_source_rating NUMERIC(3, 2);
     v_source_reviews INT;
     v_source_score NUMERIC(10, 2);
+    v_source_dest BIGINT;
 BEGIN
-    SELECT p.category_id, p.current_price, p.rating, p.reviews_count
-      INTO v_category_id, v_source_price, v_source_rating, v_source_reviews
+    SELECT p.category_id, p.current_price, p.rating, p.reviews_count,
+           NULLIF(p.specs_json->>'wb_dest', '')::BIGINT
+      INTO v_category_id, v_source_price, v_source_rating, v_source_reviews, v_source_dest
       FROM products p
      WHERE p.id = p_product_id;
 
     IF v_source_price IS NULL OR v_source_price <= 0 THEN
         RETURN;
+    END IF;
+
+    -- Если целевой ПВЗ не передан явно, берем ПВЗ исходного товара
+    IF p_pvz_dest IS NULL THEN
+        p_pvz_dest := v_source_dest;
     END IF;
 
     -- Комплексный Индекс выгоды (Value Score):
@@ -686,9 +699,12 @@ BEGIN
                         (LN(GREATEST(COALESCE(c.reviews_count, 1), 1) + 1)::NUMERIC * 3.5)
                     ) * LEAST(GREATEST(v_source_price / NULLIF(c.current_price, 0), 0.5), 1.8)
                     - (CASE WHEN c.is_fake_discount THEN 8.0 ELSE 0.0 END)
+                    + (CASE WHEN p_pvz_dest IS NOT NULL AND NULLIF(c.specs_json->>'wb_dest', '')::BIGINT = p_pvz_dest THEN 5.0 ELSE 0.0 END)
                 )::NUMERIC,
                 2
-            ) AS cand_score
+            ) AS cand_score,
+            NULLIF(c.specs_json->>'wb_dest', '')::BIGINT AS cand_pvz_dest,
+            COALESCE(c.specs_json->>'pvz_label', 'ПВЗ маркетплейса')::VARCHAR(512) AS cand_pvz_label
         FROM products c
         JOIN marketplaces m ON m.id = c.marketplace_id
         WHERE c.id <> p_product_id
@@ -711,11 +727,16 @@ BEGIN
         sc.saving_rub,
         sc.saving_pct,
         sc.src_score,
-        sc.cand_score
+        sc.cand_score,
+        sc.cand_pvz_dest,
+        sc.cand_pvz_label
     FROM scored_candidates sc
     WHERE sc.cand_score > sc.src_score
        OR (sc.current_price < v_source_price AND sc.rating >= v_source_rating - 0.2)
-    ORDER BY sc.cand_score DESC, sc.current_price ASC
+    ORDER BY
+        (CASE WHEN p_pvz_dest IS NOT NULL AND sc.cand_pvz_dest = p_pvz_dest THEN 0 ELSE 1 END),
+        sc.cand_score DESC,
+        sc.current_price ASC
     LIMIT p_limit;
 END;
 $$;

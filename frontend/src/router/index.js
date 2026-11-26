@@ -10,6 +10,7 @@ import BillingView from '../views/BillingView.vue'
 import SettingsAndBillingView from '../views/SettingsAndBillingView.vue'
 import CheckoutEmulatorView from '../views/CheckoutEmulatorView.vue'
 import AdminConsoleView from '../views/AdminConsoleView.vue'
+import GuideView from '../views/GuideView.vue'
 
 const routes = [
   { path: '/', redirect: '/app/dashboard' },
@@ -19,6 +20,7 @@ const routes = [
   { path: '/app/alerts', name: 'Alerts', component: AlertsView, meta: { requiresAuth: true } },
   { path: '/app/product/:id', name: 'ProductDetail', component: ProductDetailView, meta: { requiresAuth: true } },
   { path: '/app/products/:id', redirect: (to) => `/app/product/${to.params.id}` },
+  { path: '/app/guide', name: 'Guide', component: GuideView, meta: { requiresAuth: true } },
   { path: '/app/billing', name: 'Billing', component: BillingView, meta: { requiresAuth: true } },
   { path: '/app/settings', name: 'Settings', component: SettingsAndBillingView, meta: { requiresAuth: true } },
   { path: '/app/checkout/:paymentId', name: 'CheckoutEmulator', component: CheckoutEmulatorView, meta: { requiresAuth: true } },

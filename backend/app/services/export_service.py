@@ -38,28 +38,60 @@ def _find_cyrillic_font() -> tuple[str | None, str | None]:
     return None, None
 
 
+CURRENCY_SYMBOLS: dict[str, str] = {
+    "RUB": "₽",
+    "BYN": "Br",
+    "USD": "$",
+    "EUR": "€",
+    "KZT": "KZT",
+}
+
+
+def _fmt_price(val: Any, currency: str) -> str:
+    if val is None or val == "":
+        return "—"
+    try:
+        num = float(val)
+    except Exception:
+        return str(val)
+    cur = (currency or "RUB").upper()
+    sym = CURRENCY_SYMBOLS.get(cur, cur)
+    if cur in ("RUB", "KZT"):
+        formatted = f"{num:,.0f}".replace(",", " ")
+    else:
+        formatted = f"{num:,.2f}".replace(",", " ")
+    return f"{formatted} {sym}"
+
+
 class AnalyticsExportGenerator:
     """
     Реализация UC-15: Экспорт истории цен и аналитики в форматах CSV, JSON и PDF.
-    Генерирует файлы в оперативной памяти (BytesIO).
+    Генерирует файлы в оперативной памяти (BytesIO) в выбранной пользователем валюте.
     """
 
     @staticmethod
-    def generate_csv(product: dict[str, Any], analytics: dict[str, Any], history: list[dict[str, Any]]) -> bytes:
+    def generate_csv(
+        product: dict[str, Any],
+        analytics: dict[str, Any],
+        history: list[dict[str, Any]],
+        currency: str = "RUB",
+    ) -> bytes:
+        cur = (currency or "RUB").upper()
         buf = io.StringIO()
         writer = csv.writer(buf, delimiter=";")
         writer.writerow(["# ОТЧЕТ АНАЛИТИЧЕСКОГО ТЕРМИНАЛА PULSEPRICE"])
         writer.writerow(["Товар", product.get("title")])
         writer.writerow(["Артикул", product.get("article")])
         writer.writerow(["Маркетплейс", product.get("marketplace_name")])
-        writer.writerow(["Текущая цена (RUB)", analytics.get("current_price")])
-        writer.writerow(["Минимальная цена (RUB)", analytics.get("min_price")])
-        writer.writerow(["Максимальная цена (RUB)", analytics.get("max_price")])
-        writer.writerow(["Средняя цена (RUB)", analytics.get("avg_price")])
-        writer.writerow(["Медианная цена (RUB)", analytics.get("median_price")])
+        writer.writerow(["Валюта отчета", cur])
+        writer.writerow([f"Текущая цена ({cur})", analytics.get("current_price")])
+        writer.writerow([f"Минимальная цена ({cur})", analytics.get("min_price")])
+        writer.writerow([f"Максимальная цена ({cur})", analytics.get("max_price")])
+        writer.writerow([f"Средняя цена ({cur})", analytics.get("avg_price")])
+        writer.writerow([f"Медианная цена ({cur})", analytics.get("median_price")])
         writer.writerow(["Детекция фейковой скидки", "ДА (Завышена)" if analytics.get("is_fake_discount") else "НЕТ (Честная цена)"])
         writer.writerow([])
-        writer.writerow(["Дата и время", "Фактическая цена (RUB)", "Зачеркнутая цена (RUB)", "В наличии"])
+        writer.writerow(["Дата и время", f"Фактическая цена ({cur})", f"Зачеркнутая цена ({cur})", "В наличии"])
 
         for pt in history:
             writer.writerow(
@@ -74,10 +106,17 @@ class AnalyticsExportGenerator:
         return "\ufeff".encode("utf-8") + buf.getvalue().encode("utf-8")
 
     @staticmethod
-    def generate_json(product: dict[str, Any], analytics: dict[str, Any], history: list[dict[str, Any]]) -> bytes:
+    def generate_json(
+        product: dict[str, Any],
+        analytics: dict[str, Any],
+        history: list[dict[str, Any]],
+        currency: str = "RUB",
+    ) -> bytes:
+        cur = (currency or "RUB").upper()
         payload = {
             "generated_at": datetime.utcnow().strftime("%d.%m.%Y %H:%M"),
             "system": "PulsePrice — Аналитика маркетплейсов",
+            "currency": cur,
             "product": {
                 "id": product.get("id"),
                 "article": product.get("article"),
@@ -86,16 +125,22 @@ class AnalyticsExportGenerator:
                 "brand": product.get("brand"),
                 "url": product.get("url"),
             },
-            "analytics_summary": analytics,
+            "analytics_summary": {**analytics, "currency": cur},
             "price_history": history,
         }
         return json.dumps(payload, indent=2, ensure_ascii=False, default=str).encode("utf-8")
 
     @staticmethod
-    def generate_pdf(product: dict[str, Any], analytics: dict[str, Any], history: list[dict[str, Any]]) -> bytes:
+    def generate_pdf(
+        product: dict[str, Any],
+        analytics: dict[str, Any],
+        history: list[dict[str, Any]],
+        currency: str = "RUB",
+    ) -> bytes:
         """
         Формирует оформленный PDF-отчет на русском языке с таблицами и цветовой палитрой PulsePrice.
         """
+        cur = (currency or "RUB").upper()
         pdf = FPDF(orientation="P", unit="mm", format="A4")
         pdf.set_auto_page_break(auto=True, margin=15)
         pdf.add_page()
@@ -137,22 +182,22 @@ class AnalyticsExportGenerator:
         mp_name = product.get("marketplace_name") or product.get("marketplace_code", "").upper()
         brand = product.get("brand") or "Не указан"
         pdf.cell(0, 5.5, f"Маркетплейс: {mp_name}   |   Артикул: #{product.get('article')}   |   Бренд: {brand}", ln=True)
-        pdf.cell(0, 5.5, f"Период анализа: {analytics.get('period_days')} дн.   |   Точек данных: {analytics.get('data_points_count')}", ln=True)
+        pdf.cell(0, 5.5, f"Период анализа: {analytics.get('period_days')} дн.   |   Точек данных: {analytics.get('data_points_count')}   |   Валюта: {cur}", ln=True)
         pdf.ln(5)
 
         # Сводная таблица показателей
         pdf.set_font(font_family, "B", 11)
         pdf.set_text_color(21, 25, 34)
-        pdf.cell(0, 7, "Сводные ценовые показатели", ln=True)
+        pdf.cell(0, 7, f"Сводные ценовые показатели ({cur})", ln=True)
         pdf.ln(1)
 
         is_fake = bool(analytics.get("is_fake_discount"))
         summary_rows = [
-            ("Текущая цена", f"{analytics.get('current_price')} ₽"),
-            ("Минимальная цена за период", f"{analytics.get('min_price')} ₽"),
-            ("Максимальная цена за период", f"{analytics.get('max_price')} ₽"),
-            ("Средняя цена", f"{analytics.get('avg_price')} ₽"),
-            ("Медианная цена", f"{analytics.get('median_price')} ₽"),
+            ("Текущая цена", _fmt_price(analytics.get("current_price"), cur)),
+            ("Минимальная цена за период", _fmt_price(analytics.get("min_price"), cur)),
+            ("Максимальная цена за период", _fmt_price(analytics.get("max_price"), cur)),
+            ("Средняя цена", _fmt_price(analytics.get("avg_price"), cur)),
+            ("Медианная цена", _fmt_price(analytics.get("median_price"), cur)),
             ("Детекция фейковой скидки", "ОБНАРУЖЕНА (цена завышена)" if is_fake else "НЕТ (честная цена)"),
         ]
 
@@ -172,7 +217,7 @@ class AnalyticsExportGenerator:
         # Таблица истории цен
         pdf.set_font(font_family, "B", 11)
         pdf.set_text_color(21, 25, 34)
-        pdf.cell(0, 7, "История изменения цены (последние 25 записей)", ln=True)
+        pdf.cell(0, 7, f"История изменения цены в {cur} (последние 25 записей)", ln=True)
         pdf.ln(1)
 
         pdf.set_fill_color(20, 25, 32)
@@ -189,8 +234,8 @@ class AnalyticsExportGenerator:
             pdf.set_fill_color(246, 247, 249) if fill else pdf.set_fill_color(255, 255, 255)
             pdf.set_text_color(21, 25, 34)
             rec = _format_ru_dt(pt.get("recorded_at"))
-            price_str = f"{pt.get('price')} ₽"
-            orig_str = f"{pt.get('original_price')} ₽" if pt.get("original_price") else "—"
+            price_str = _fmt_price(pt.get("price"), cur)
+            orig_str = _fmt_price(pt.get("original_price"), cur) if pt.get("original_price") else "—"
             stock_str = "В наличии" if pt.get("in_stock") else "Нет"
 
             pdf.cell(55, 7, f"  {rec}", border=1, fill=True)

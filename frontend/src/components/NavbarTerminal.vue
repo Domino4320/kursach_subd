@@ -70,6 +70,7 @@ import {
   Package,
   LayoutGrid,
   Bell,
+  BookOpen,
   CreditCard,
   SlidersHorizontal,
   ShieldCheck,
@@ -82,6 +83,7 @@ const navItems = [
   { to: '/app/dashboard', shortLabel: 'Товары', icon: Package },
   { to: '/app/catalog', shortLabel: 'Каталог', icon: LayoutGrid },
   { to: '/app/alerts', shortLabel: 'Уведомления', icon: Bell },
+  { to: '/app/guide', shortLabel: 'Справочник', icon: BookOpen },
   { to: '/app/billing', shortLabel: 'Тариф', icon: CreditCard },
   { to: '/app/settings', shortLabel: 'Настройки', icon: SlidersHorizontal },
 ]

@@ -157,6 +157,38 @@ def scrape_single_product_task(
         if force_price_drop_pct > 0:
             new_price = Decimal(str(round(float(old_price) * (1.0 - force_price_drop_pct / 100.0), -1)))
 
+        parser_engine = str((scraped.specs or {}).get("parser_engine") or "")
+        is_fallback_engine = any(
+            marker in parser_engine.lower()
+            for marker in ("fallback", "estimate", "benchmark")
+        )
+        # Если в БД уже есть реальная цена, а фоновый воркер получил лишь резервную/приблизительную оценку
+        # (например, при временном 498/таймауте WB v4 или блокировке Ozon) — НЕ перезаписываем цену и историю!
+        if (
+            force_price_drop_pct <= 0
+            and old_price > 0
+            and (is_fallback_engine or new_price <= 0)
+        ):
+            logger.warning(
+                f"Skip overwriting product_id={product_id} ({article}) with fallback engine={parser_engine!r} "
+                f"(old_price={old_price}, fallback_price={new_price})"
+            )
+            return {
+                "status": "skipped_fallback",
+                "product_id": product_id,
+                "old_price": float(old_price),
+                "fallback_price": float(new_price),
+                "parser_engine": parser_engine,
+            }
+
+        bad_title_markers = ("privacy dashboard", "access denied", "just a moment", "antibot", "captcha", "доступ ограничен")
+        clean_title = (scraped.title or "").strip()
+        is_valid_title = bool(
+            clean_title
+            and not clean_title.startswith("Товар ")
+            and not any(m in clean_title.lower() for m in bad_title_markers)
+        )
+
         if scraped.http_status == 200 and scraped.specs:
             update_fields = [
                 "specs_json = CAST(:specs AS jsonb)",
@@ -169,9 +201,9 @@ def scrape_single_product_task(
                 "rcnt": scraped.reviews_count,
                 "pid": product_id,
             }
-            if scraped.title and not scraped.title.startswith("Товар "):
+            if is_valid_title:
                 update_fields.append("title = :title")
-                update_params["title"] = scraped.title
+                update_params["title"] = clean_title
             if scraped.image_url and "placehold.co" not in scraped.image_url:
                 update_fields.append("image_url = :image_url")
                 update_params["image_url"] = scraped.image_url

@@ -681,15 +681,6 @@ class AntiBotMarketplaceScraper:
 
             try:
                 real_history = await _try_fetch_wb_ph(nm, effective_basket)
-                if not real_history and card_json:
-                    color_siblings = [
-                        int(c) for c in (card_json.get("colors") or []) if str(c).isdigit() and int(c) != nm
-                    ][:4]
-                    for sib_nm in color_siblings:
-                        sib_hist = await _try_fetch_wb_ph(sib_nm)
-                        if sib_hist:
-                            real_history = sib_hist
-                            break
             except Exception as exc:
                 logger.debug(f"WB price-history.json fetch info for {article}: {exc}")
 
@@ -1123,17 +1114,19 @@ class AntiBotMarketplaceScraper:
     async def _build_currency_prices_map(
         base_rub: Decimal,
         orig_rub: Decimal,
+        wallet_rub: Optional[Decimal] = None,
         native_currency: Optional[str] = None,
         native_price: Optional[Decimal] = None,
         native_orig: Optional[Decimal] = None,
     ) -> dict[str, dict[str, Optional[float]]]:
-        """Строит согласованную карту валют строго из итоговой цены товара."""
+        """Строит согласованную карту валют строго из итоговой цены товара с учетом WB Кошелька."""
         from app.services.wb_internal.pvz_service import get_live_marketplace_currency_rates
 
         rates_info = await get_live_marketplace_currency_rates()
         rates = rates_info.get("rates") or {}
+        w_val = float(wallet_rub) if wallet_rub and wallet_rub > 0 else None
         cur_map: dict[str, dict[str, Optional[float]]] = {
-            "RUB": {"current": float(base_rub), "original": float(orig_rub), "wallet": None}
+            "RUB": {"current": float(base_rub), "original": float(orig_rub), "wallet": w_val}
         }
         for c_code in ("BYN", "USD", "EUR", "KZT"):
             r_val = float(rates.get(c_code) or 0)
@@ -1142,7 +1135,7 @@ class AntiBotMarketplaceScraper:
                 cur_map[c_code] = {
                     "current": round(float(base_rub) * r_val, digits),
                     "original": round(float(orig_rub) * r_val, digits),
-                    "wallet": None,
+                    "wallet": round(w_val * r_val, digits) if w_val is not None else None,
                 }
         if native_currency and native_currency in cur_map and native_price and native_price > 0:
             digits = 0 if native_currency in ("RUB", "KZT") else 2
