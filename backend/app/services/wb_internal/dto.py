@@ -26,7 +26,6 @@ class DeliveryGeoZone:
     longitude: float
 
 
-# Справочник реальных гео-зон и ПВЗ Wildberries (полученных через user-geo-data.wildberries.ru)
 WB_GEO_ZONES: dict[str, DeliveryGeoZone] = {
     "by_minsk": DeliveryGeoZone(
         code="by_minsk",

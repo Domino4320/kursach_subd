@@ -11,7 +11,6 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
-# revision identifiers, used by Alembic.
 revision: str = "0001_initial_schema"
 down_revision: Union[str, None] = None
 branch_labels: Union[str, Sequence[str], None] = None
@@ -31,7 +30,6 @@ def upgrade() -> None:
         raw_sql = schema_file.read_text(encoding="utf-8").replace("%", "%%")
         conn.exec_driver_sql(raw_sql)
 
-    # На случай обновления существующей базы гарантируем наличие колонок подтверждения почты
     conn.exec_driver_sql(
         """
         ALTER TABLE users ADD COLUMN IF NOT EXISTS is_email_verified BOOLEAN NOT NULL DEFAULT FALSE;

@@ -32,6 +32,7 @@ services:
       retries: 10
 
   backend:
+    image: subd_kursach-backend:latest
     build:
       context: .
       dockerfile: backend/Dockerfile
@@ -43,6 +44,8 @@ services:
       - "8000:8000"
     volumes:
       - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+      - ./database:/app/database
     depends_on:
       postgres:
         condition: service_healthy
@@ -50,9 +53,7 @@ services:
         condition: service_healthy
 
   celery_worker:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
+    image: subd_kursach-backend:latest
     container_name: pulseprice_celery_worker
     restart: unless-stopped
     env_file:
@@ -61,40 +62,45 @@ services:
       - ./backend/app:/app/app
     command: sh -c "xvfb-run -a celery -A app.worker.celery_app worker -Q high_priority,default --loglevel=info --concurrency=2"
     depends_on:
+      backend:
+        condition: service_started
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
 
   celery_beat:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
+    image: subd_kursach-backend:latest
     container_name: pulseprice_celery_beat
     restart: unless-stopped
     env_file:
       - .env
+    volumes:
+      - ./backend/app:/app/app
     command: celery -A app.worker.celery_app beat --loglevel=info
     depends_on:
+      backend:
+        condition: service_started
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
 
   telegram_bot:
-    build:
-      context: .
-      dockerfile: backend/Dockerfile
+    image: subd_kursach-backend:latest
     container_name: pulseprice_telegram_bot
     restart: unless-stopped
     env_file:
       - .env
+    volumes:
+      - ./backend/app:/app/app
     command: python -m app.bot_runner
     depends_on:
       backend:
         condition: service_started
 
   frontend:
+    image: subd_kursach-frontend:latest
     build:
       context: ./frontend
       dockerfile: Dockerfile
@@ -102,6 +108,8 @@ services:
     restart: unless-stopped
     environment:
       VITE_API_PROXY_TARGET: http://backend:8000
+    volumes:
+      - ./frontend/src:/app/src
     ports:
       - "5173:5173"
     depends_on:

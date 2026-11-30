@@ -81,7 +81,6 @@ const fetchAlerts = async () => {
   }
 }
 
-
 onMounted(() => {
   fetchAlerts()
 })

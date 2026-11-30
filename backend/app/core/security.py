@@ -73,7 +73,6 @@ async def get_current_user(
     except (JWTError, ValueError):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Токен недействителен или истек")
 
-    # Проверяем, не отозвана ли сессия администратором (UC-23)
     if session_jti:
         sess_res = await db.execute(
             select(UserSession).where(UserSession.refresh_token_jti == session_jti)
@@ -96,7 +95,6 @@ async def get_current_user(
             detail=f"Аккаунт заблокирован. Причина: {user.block_reason or 'Нарушение правил сервиса'}",
         )
 
-    # Обновляем last_active_at пользователя через ORM
     user.last_active_at = datetime.now(timezone.utc)
     await db.commit()
 

@@ -27,7 +27,6 @@ async def run_telegram_bot() -> None:
     bot = Bot(token=token)
     dp = Dispatcher()
 
-    # Регистрация подсказок по командам в интерфейсе Telegram
     try:
         await bot.set_my_commands(
             [
@@ -75,7 +74,7 @@ async def run_telegram_bot() -> None:
             if resp.status_code == 200:
                 await message.answer(
                     "✅ <b>Аккаунт успешно привязан!</b>\n\n"
-                    "Теперь вы будете первыми узнавать о снижении цен и появлении товаров на Wildberries и Ozon.\n"
+                    "Теперь вы будете первыми узнавать о снижении цен и появлении товаров на Wildberries.\n"
                     "Проверить статус подключения можно командой <code>/status</code>.",
                     parse_mode="HTML",
                 )

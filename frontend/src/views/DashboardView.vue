@@ -1,6 +1,5 @@
 <template>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-8">
-    <!-- Верхние сводные карточки (Bento-сетка в стиле референса) -->
     <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="saas-card p-5 flex flex-col justify-between relative overflow-hidden">
         <div class="flex items-center justify-between">
@@ -11,7 +10,6 @@
           <span class="text-3xl font-bold text-[#151922] dark:text-white">{{ totalTracked }}</span>
           <span class="text-xs text-slate-500 dark:text-slate-400">товаров</span>
         </div>
-        <!-- Мини-график как в референсе -->
         <svg viewBox="0 0 120 28" class="w-full h-7 mt-2 overflow-visible">
           <defs>
             <linearGradient id="miniGoldGrad" x1="0" y1="0" x2="0" y2="1">
@@ -33,7 +31,6 @@
           </div>
           <div class="text-[11px] text-slate-500 dark:text-slate-400 mt-1">Готовы к покупке</div>
         </div>
-        <!-- Кольцевой прогресс как в референсе -->
         <div class="relative w-16 h-16 shrink-0 flex items-center justify-center">
           <svg class="w-16 h-16 -rotate-90" viewBox="0 0 64 64">
             <circle cx="32" cy="32" r="26" fill="none" stroke-width="5" class="stroke-[#D5D9E0] dark:stroke-[#232A34]" />
@@ -85,7 +82,6 @@
       </div>
     </div>
 
-    <!-- Карточка добавления товара на отслеживание -->
     <div class="saas-card p-6">
       <div class="flex flex-wrap items-center justify-between gap-3 mb-5">
         <div>
@@ -162,7 +158,36 @@
           </div>
         </div>
 
-        <!-- Отображение текущего ПВЗ Wildberries и ссылка на настройки -->
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
+          <div class="md:col-span-6">
+            <input
+              v-model.trim="trackForm.custom_note"
+              type="text"
+              maxlength="255"
+              placeholder="Заметка к товару (например: подарок на ДР)"
+              class="input-field !py-1.5 !text-xs"
+            />
+          </div>
+          <div class="md:col-span-6 flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
+            <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input
+                v-model="trackForm.notify_on_restock"
+                type="checkbox"
+                class="rounded border-slate-300 dark:border-slate-600 text-amber-500 focus:ring-amber-500"
+              />
+              <span>Уведомлять о появлении в наличии</span>
+            </label>
+            <label class="inline-flex items-center gap-2 cursor-pointer select-none">
+              <input
+                v-model="trackForm.notify_on_any_drop"
+                type="checkbox"
+                class="rounded border-slate-300 dark:border-slate-600 text-amber-500 focus:ring-amber-500"
+              />
+              <span>При любом снижении цены</span>
+            </label>
+          </div>
+        </div>
+
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 px-3.5 py-2.5 rounded-xl bg-[#ECEEF2]/70 dark:bg-[#10141A] border border-[#D0D5DD] dark:border-[#262E3A] text-xs">
           <div class="flex items-center gap-1.5 min-w-0 leading-none">
             <span class="text-slate-400 shrink-0">ПВЗ Wildberries:</span>
@@ -186,7 +211,6 @@
       </div>
     </div>
 
-    <!-- Панель поиска и фильтрации -->
     <div class="flex flex-wrap items-center justify-between gap-4">
       <div class="flex flex-wrap items-center gap-3 flex-1">
         <input
@@ -212,7 +236,6 @@
       </button>
     </div>
 
-    <!-- Список карточек товаров -->
     <div v-if="loading" class="saas-card p-12 text-center text-sm text-slate-500">
       Загрузка списка отслеживаемых товаров...
     </div>
@@ -231,7 +254,6 @@
         class="saas-card overflow-hidden flex flex-col justify-between hover:border-[#C59626]/60 dark:hover:border-[#E5B94C]/50 hover:shadow-lg transition-all"
       >
         <div>
-          <!-- Верхняя плашка карточки -->
           <div class="px-5 py-3 bg-[#ECEEF2]/80 dark:bg-[#10141A] border-b border-[#D5D9E0] dark:border-[#232A34] flex items-center justify-between text-xs">
             <div class="flex items-center gap-2">
               <span class="px-2.5 py-0.5 rounded-full bg-[#C59626]/15 text-[#9A7214] dark:bg-[#E5B94C]/15 dark:text-[#E5B94C] border border-[#C59626]/30 dark:border-[#E5B94C]/30 font-semibold uppercase text-[10px] tracking-wide">
@@ -254,7 +276,6 @@
             </span>
           </div>
 
-          <!-- Контент карточки -->
           <div class="p-5 flex gap-4">
             <img
               :src="item.image_url"
@@ -279,7 +300,6 @@
             </div>
           </div>
 
-          <!-- Блок цен + прогресс до цели -->
           <div class="px-5 py-3.5 bg-[#ECEEF2]/60 dark:bg-[#10141A]/80 border-t border-b border-[#D5D9E0] dark:border-[#232A34] space-y-2.5">
             <div class="grid grid-cols-2 gap-3">
               <div>
@@ -302,7 +322,6 @@
               </div>
             </div>
 
-            <!-- Индикатор близости к цели -->
             <div>
               <div class="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 mb-1">
                 <span>{{ item.is_target_reached ? 'Цель достигнута!' : 'До желаемой цены' }}</span>
@@ -321,7 +340,6 @@
           </div>
         </div>
 
-        <!-- Управление порогом и переход к аналитике -->
         <div class="p-5 space-y-3">
           <div class="flex items-center gap-2">
             <input
@@ -345,6 +363,35 @@
             >
               Удалить
             </button>
+          </div>
+
+          <input
+            v-model="editNotes[item.product_id]"
+            type="text"
+            maxlength="255"
+            placeholder="Заметка к товару..."
+            class="input-field !py-1.5 !text-xs"
+          />
+
+          <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input
+                v-model="editRestock[item.product_id]"
+                type="checkbox"
+                @change="saveTrackingFlags(item)"
+                class="rounded border-slate-300 dark:border-slate-600 text-amber-500 focus:ring-amber-500"
+              />
+              <span>Появление в наличии</span>
+            </label>
+            <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
+              <input
+                v-model="editAnyDrop[item.product_id]"
+                type="checkbox"
+                @change="saveTrackingFlags(item)"
+                class="rounded border-slate-300 dark:border-slate-600 text-amber-500 focus:ring-amber-500"
+              />
+              <span>Любое снижение цены</span>
+            </label>
           </div>
 
           <router-link
@@ -392,7 +439,14 @@ const trackForm = reactive({
   article: '',
   target_price: null,
   initial_price: null,
+  notify_on_restock: true,
+  notify_on_any_drop: false,
+  custom_note: '',
 })
+
+const editNotes = reactive({})
+const editRestock = reactive({})
+const editAnyDrop = reactive({})
 
 const getSavedPvzFor = (mp) => {
   const userPvz = auth.user?.pvz_settings?.[mp]
@@ -455,7 +509,6 @@ const fetchRegions = async () => {
       regionsList.value = res.data
     }
   } catch {
-    // fallback list is already populated
   }
 }
 
@@ -482,6 +535,9 @@ const fetchTrackedProducts = async () => {
     maxLimit.value = res.data.max_limit
     res.data.items.forEach((item) => {
       editThresholds[item.product_id] = fromRub(item.target_price)
+      editNotes[item.product_id] = item.custom_note || ''
+      editRestock[item.product_id] = item.notify_on_restock ?? true
+      editAnyDrop[item.product_id] = item.notify_on_any_drop ?? false
     })
   } finally {
     loading.value = false
@@ -515,6 +571,9 @@ const handleAddProduct = async () => {
             custom_dest: pvzCfg.custom_dest,
             pvz_address: pvzCfg.pvz_address,
             target_price: targetRub || undefined,
+            notify_on_restock: trackForm.notify_on_restock,
+            notify_on_any_drop: trackForm.notify_on_any_drop,
+            custom_note: trackForm.custom_note || undefined,
           }
         : {
             marketplace_code: 'wb',
@@ -523,6 +582,9 @@ const handleAddProduct = async () => {
             custom_dest: pvzCfg.custom_dest,
             pvz_address: pvzCfg.pvz_address,
             target_price: targetRub || undefined,
+            notify_on_restock: trackForm.notify_on_restock,
+            notify_on_any_drop: trackForm.notify_on_any_drop,
+            custom_note: trackForm.custom_note || undefined,
           }
     const res = await api.post('/products/track', payload)
     feedbackMsg.value = `Товар «${res.data.title}» (арт. ${res.data.article}, ПВЗ: ${res.data.pvz_label || res.data.delivery_city || 'выбран'}) успешно добавлен в список отслеживания.`
@@ -530,6 +592,9 @@ const handleAddProduct = async () => {
     trackForm.article = ''
     trackForm.target_price = null
     trackForm.initial_price = null
+    trackForm.notify_on_restock = true
+    trackForm.notify_on_any_drop = false
+    trackForm.custom_note = ''
     await fetchTrackedProducts()
     await auth.fetchMe()
   } catch (err) {
@@ -548,13 +613,31 @@ const saveTargetPrice = async (item) => {
   try {
     await api.patch(`/products/tracked/${item.product_id}`, {
       target_price: targetRub,
+      custom_note: (editNotes[item.product_id] || '').trim(),
+      notify_on_restock: Boolean(editRestock[item.product_id]),
+      notify_on_any_drop: Boolean(editAnyDrop[item.product_id]),
     })
     feedbackError.value = false
-    feedbackMsg.value = `Желаемая цена для «${item.title}» обновлена на ${formatRub(targetRub)}.`
+    feedbackMsg.value = `Параметры отслеживания для «${item.title}» сохранены.`
     await fetchTrackedProducts()
   } catch (err) {
     feedbackError.value = true
     feedbackMsg.value = err.response?.data?.detail || 'Не удалось сохранить изменения'
+  }
+}
+
+const saveTrackingFlags = async (item) => {
+  try {
+    await api.patch(`/products/tracked/${item.product_id}`, {
+      notify_on_restock: Boolean(editRestock[item.product_id]),
+      notify_on_any_drop: Boolean(editAnyDrop[item.product_id]),
+    })
+    feedbackError.value = false
+    feedbackMsg.value = `Настройки уведомлений для «${item.title}» обновлены.`
+  } catch (err) {
+    feedbackError.value = true
+    feedbackMsg.value = err.response?.data?.detail || 'Не удалось обновить настройки уведомлений'
+    await fetchTrackedProducts()
   }
 }
 
@@ -570,7 +653,6 @@ const deleteTracked = async (productId) => {
     feedbackMsg.value = err.response?.data?.detail || 'Ошибка при удалении'
   }
 }
-
 
 onMounted(() => {
   fetchRegions()

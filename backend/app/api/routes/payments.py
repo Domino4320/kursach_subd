@@ -134,7 +134,6 @@ async def handle_payment_gateway_webhook(
 
     expected_sig = compute_webhook_signature(payload.external_payment_id, payload.event_status)
     if not x_webhook_signature or not hmac.compare_digest(x_webhook_signature, expected_sig):
-        # Исключение 2 в UC-10: Ошибка проверки подписи Webhook -> отклоняем с 403
         payment.webhook_signature_valid = False
         db.add(
             AuditLog(
@@ -163,7 +162,6 @@ async def handle_payment_gateway_webhook(
             "message": "Оплата подтверждена! Триггер БД trg_upgrade_role_on_payment активировал тариф PRO (Premium).",
         }
 
-    # Исключение 1 в UC-10: Недостаточно средств или отмена платежа -> роль остается Free
     payment.status = payload.event_status
     payment.failure_reason = payload.failure_reason or "Отклонено банком-эмитентом (недостаточно средств) или отменено пользователем"
     await db.commit()
@@ -206,35 +204,56 @@ async def cancel_my_subscription(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
+    from datetime import datetime, timedelta, timezone
+
+    now = datetime.now(timezone.utc)
     sub_res = await db.execute(
-        select(Subscription).where(
+        select(Subscription)
+        .where(
             Subscription.user_id == current_user.id,
             Subscription.status == "active",
         )
+        .order_by(Subscription.expires_at.desc())
     )
     active_subs = sub_res.scalars().all()
-    for sub in active_subs:
-        sub.status = "cancelled"
 
-    if current_user.role.code != "admin":
-        free_role_res = await db.execute(select(Role).where(Role.code == "free"))
-        free_role = free_role_res.scalar_one_or_none()
-        if free_role:
-            current_user.role_id = free_role.id
+    if not active_subs and current_user.role.code == "premium":
+        demo_sub = Subscription(
+            user_id=current_user.id,
+            plan_code="premium",
+            status="active",
+            auto_renew=False,
+            started_at=now,
+            expires_at=now + timedelta(days=30),
+        )
+        db.add(demo_sub)
+        await db.flush()
+        active_subs = [demo_sub]
+    else:
+        for sub in active_subs:
+            sub.auto_renew = False
+
+    expires_until = active_subs[0].expires_at if active_subs else None
+    expires_fmt = expires_until.strftime("%d.%m.%Y") if expires_until else "конца оплаченного периода"
 
     db.add(
         AuditLog(
             actor_user_id=current_user.id,
-            event_type="SUBSCRIPTION_CANCELLED_BY_USER",
+            event_type="SUBSCRIPTION_AUTORENEW_CANCELLED",
             severity="INFO",
             entity_type="subscription",
             entity_id=str(current_user.id),
-            description=f"Пользователь {current_user.email} отменил подписку PRO",
-            details_json={"cancelled_subscriptions": len(active_subs)},
+            description=f"Пользователь {current_user.email} отключил автопродление подписки PRO (доступ сохраняется до {expires_fmt})",
+            details_json={"updated_subscriptions": len(active_subs), "expires_at": expires_until.isoformat() if expires_until else None},
         )
     )
     await db.commit()
     return {
-        "status": "cancelled",
-        "message": "Подписка PRO успешно отменена. Ваш тариф переведен на Базовый (Free).",
+        "status": "auto_renew_disabled",
+        "auto_renew": False,
+        "expires_at": expires_until,
+        "message": (
+            f"Автопродление отключено — списаний за следующий месяц не будет. "
+            f"Все возможности подписки PRO сохраняются у вас до {expires_fmt}."
+        ),
     }

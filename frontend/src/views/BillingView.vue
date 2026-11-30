@@ -1,6 +1,5 @@
 <template>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-    <!-- Заголовок -->
     <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
       <div>
         <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
@@ -30,7 +29,6 @@
       </div>
     </div>
 
-    <!-- Сообщения -->
     <div v-if="msg" class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-sm flex items-center justify-between">
       <span>{{ msg }}</span>
       <button @click="msg = ''" class="text-xs underline ml-4">Закрыть</button>
@@ -40,9 +38,7 @@
       <button @click="err = ''" class="text-xs underline ml-4">Закрыть</button>
     </div>
 
-    <!-- Сравнение тарифов -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-      <!-- Базовый тариф -->
       <div class="saas-card p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden">
         <div>
           <div class="flex items-center justify-between">
@@ -101,7 +97,6 @@
         </div>
       </div>
 
-      <!-- PRO тариф -->
       <div class="saas-card p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden border-2 border-indigo-600 dark:border-indigo-500 shadow-md">
         <div class="absolute top-0 right-0 bg-indigo-600 text-white text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-bl-xl">
           Популярный выбор
@@ -173,18 +168,26 @@
           </button>
 
           <button
-            v-if="auth.isPremium"
+            v-if="auth.isPremium && auth.user?.subscription_auto_renew !== false"
             @click="cancelSubscription"
             :disabled="cancellingSub"
             class="btn-danger w-full py-2.5 text-xs font-semibold"
           >
-            {{ cancellingSub ? 'Отмена подписки...' : 'Отменить подписку PRO' }}
+            {{ cancellingSub ? 'Отключение автопродления...' : 'Отменить автопродление на следующий месяц' }}
           </button>
+
+          <div
+            v-else-if="auth.isPremium && auth.user?.subscription_auto_renew === false"
+            class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300"
+          >
+            Автопродление отключено — оплата за следующий месяц списываться не будет. Доступ к тарифу PRO действует
+            <span v-if="subExpiresFormatted">до <strong>{{ subExpiresFormatted }}</strong></span>
+            <span v-else>до конца оплаченного периода</span>.
+          </div>
         </div>
       </div>
     </div>
 
-    <!-- Статистика использования лимитов -->
     <div class="saas-card p-6">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -205,7 +208,6 @@
       </div>
     </div>
 
-    <!-- История платежей -->
     <div class="saas-card overflow-hidden">
       <div class="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
         <div>
@@ -348,7 +350,7 @@ async function startCheckout() {
 }
 
 async function cancelSubscription() {
-  if (!confirm('Вы действительно хотите отменить подписку PRO и перейти на Базовый тариф (Free)?')) return
+  if (!confirm('Отключить автопродление подписки PRO на следующий месяц? Доступ ко всем функциям PRO сохранится до конца оплаченного периода.')) return
   cancellingSub.value = true
   err.value = ''
   msg.value = ''

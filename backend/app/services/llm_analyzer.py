@@ -55,7 +55,6 @@ class ReviewAIAnalyzer:
         )
         user_prompt = f"Товар: {product_title}\nОтзывы покупателей ({len(reviews)} шт.):\n{reviews_text}"
 
-        # 1. Если задан ключ GigaChat (Сбер, РФ — без VPN)
         if settings.GIGACHAT_AUTH_KEY.strip():
             try:
                 raw_res = await cls._call_gigachat(user_prompt, len(reviews))
@@ -65,7 +64,6 @@ class ReviewAIAnalyzer:
             except Exception as exc:
                 logger.warning(f"GigaChat API error, falling back: {exc}")
 
-        # 2. Если задан ключ YandexGPT (Яндекс Облако, РФ/РБ — без VPN)
         if settings.YANDEX_API_KEY.strip() and settings.YANDEX_FOLDER_ID.strip():
             try:
                 raw_res = await cls._call_yandexgpt(user_prompt, len(reviews))
@@ -75,7 +73,6 @@ class ReviewAIAnalyzer:
             except Exception as exc:
                 logger.warning(f"YandexGPT API error, falling back: {exc}")
 
-        # 3. Если задан ключ OpenAI-совместимого провайдера (Mistral / DeepSeek / OpenRouter)
         if settings.LLM_API_KEY.strip():
             try:
                 raw_res = await cls._call_openai_compatible(user_prompt, len(reviews))
@@ -85,7 +82,6 @@ class ReviewAIAnalyzer:
             except Exception as exc:
                 logger.warning(f"External LLM API error, falling back: {exc}")
 
-        # 4. Локальный семантический синтезатор общих характеристик качества по реальным отзывам
         return cls._run_local_nlp_extraction(product_title, reviews, is_fake_discount, real_discount_pct)
 
     @classmethod
@@ -159,32 +155,63 @@ class ReviewAIAnalyzer:
 
     @classmethod
     async def _call_openai_compatible(cls, user_prompt: str, count: int) -> dict[str, Any]:
+        import asyncio
+
         base_url = settings.LLM_API_BASE_URL.rstrip("/")
-        async with httpx.AsyncClient(timeout=15.0) as client:
-            resp = await client.post(
-                f"{base_url}/chat/completions",
-                headers={"Authorization": f"Bearer {settings.LLM_API_KEY.strip()}"},
-                json={
-                    "model": settings.LLM_MODEL,
-                    "messages": [
-                        {"role": "system", "content": SYSTEM_PROMPT},
-                        {"role": "user", "content": user_prompt},
-                    ],
-                    "temperature": 0.2,
-                },
-            )
-            resp.raise_for_status()
-            raw_content = resp.json()["choices"][0]["message"]["content"]
-            parsed = cls._extract_json(raw_content)
-            return {
-                "reviews_analyzed_count": count,
-                "pros_list": parsed.get("pros_list", []),
-                "cons_list": parsed.get("cons_list", []),
-                "verdict": parsed.get("verdict", ""),
-                "sentiment_score": int(parsed.get("sentiment_score", 87)),
-                "llm_provider": settings.LLM_PROVIDER or "external_llm",
-                "llm_model": settings.LLM_MODEL,
-            }
+        async with httpx.AsyncClient(timeout=20.0) as client:
+            last_exc: Exception | None = None
+            for attempt in range(2):
+                try:
+                    resp = await client.post(
+                        f"{base_url}/chat/completions",
+                        headers={"Authorization": f"Bearer {settings.LLM_API_KEY.strip()}"},
+                        json={
+                            "model": settings.LLM_MODEL,
+                            "messages": [
+                                {"role": "system", "content": SYSTEM_PROMPT},
+                                {"role": "user", "content": user_prompt},
+                            ],
+                            "temperature": 0.2,
+                            "response_format": {"type": "json_object"},
+                        },
+                    )
+                    if resp.status_code == 429 and attempt == 0:
+                        await asyncio.sleep(1.5)
+                        continue
+                    if resp.status_code in (401, 402, 403):
+                        resp.raise_for_status()
+                    resp.raise_for_status()
+                    try:
+                        resp_json = resp.json()
+                        raw_content = resp_json["choices"][0]["message"]["content"]
+                        parsed = cls._extract_json(raw_content)
+                    except Exception as parse_exc:
+                        logger.warning(
+                            f"External LLM JSON parse error ({parse_exc}). Raw response snippet: {resp.text[:500]!r}"
+                        )
+                        raise
+                    return {
+                        "reviews_analyzed_count": count,
+                        "pros_list": parsed.get("pros_list", []),
+                        "cons_list": parsed.get("cons_list", []),
+                        "verdict": parsed.get("verdict", ""),
+                        "sentiment_score": int(parsed.get("sentiment_score", 87)),
+                        "llm_provider": settings.LLM_PROVIDER or "external_llm",
+                        "llm_model": settings.LLM_MODEL,
+                    }
+                except httpx.HTTPStatusError as exc:
+                    last_exc = exc
+                    if exc.response.status_code in (401, 402, 403, 404):
+                        break
+                    if attempt == 0:
+                        await asyncio.sleep(1.0)
+                except Exception as exc:
+                    last_exc = exc
+                    if attempt == 0:
+                        await asyncio.sleep(1.0)
+            if last_exc:
+                raise last_exc
+            raise RuntimeError("External LLM call failed")
 
     @staticmethod
     def _extract_json(raw_text: str) -> dict[str, Any]:
@@ -222,7 +249,6 @@ class ReviewAIAnalyzer:
         cleaned_pros = [clean_item(p) for p in pros_raw if clean_item(p) and len(clean_item(p)) > 10]
         cleaned_cons = [clean_item(c) for c in cons_raw if clean_item(c) and len(clean_item(c)) > 10]
 
-        # Фильтруем явные цитаты первого лица или благодарности, если модель ошиблась
         bad_phrases = re.compile(
             r"(^я\s|^мне\s|^у меня\s|^мы\s|спасибо за|продавец молодец|быстро привезли|упаковано в пупырку)",
             re.IGNORECASE,
@@ -286,23 +312,40 @@ class ReviewAIAnalyzer:
         avg_r = sum(ratings) / max(len(ratings), 1)
         sentiment = min(max(int(round(avg_r * 19.2)), 55), 98)
 
-        # Определение категории товара по названию и контексту
-        is_food = any(
-            k in title_lower or k in all_corpus
+        is_consumable_household = any(
+            k in title_lower
             for k in [
-                "шоколад", "батончик", "конфет", "чай", "кофе", "вафл", "сладост",
-                "печенье", "кит кат", "kitkat", "пастила", "снек", "еда", "напиток", "продукт",
+                "мешк", "пылесборник", "фильтр", "пакет", "салфетк", "картридж",
+                "сменн", "одноразов", "порошок", "капсул", "таблетк для посудом", "чистящ", "моющее",
             ]
         )
-        is_tech = any(
-            k in title_lower or k in all_corpus
+        is_food = any(
+            k in title_lower
             for k in [
-                "фен", "смартфон", "наушник", "колонк", "часы", "зарядк", "аккумулятор",
-                "кабель", "мотор", "пылесос", "утюг", "триммер", "бритва", "клавиатур", "мышь",
+                "шоколад", "батончик", "конфет", "лакриц", "мармелад", "чай", "кофе", "вафл",
+                "сладост", "печенье", "кит кат", "kitkat", "пастила", "снек", "еда", "напиток",
             ]
+        )
+        is_decor_home = any(
+            k in title_lower
+            for k in [
+                "картин", "постер", "панно", "ночник", "светильник", "люстр", "торшер",
+                "ваза", "статуэтк", "плед", "подушк", "шторы", "ковер",
+            ]
+        )
+        is_tech = (
+            not is_consumable_household
+            and not is_decor_home
+            and any(
+                k in title_lower
+                for k in [
+                    "фен", "смартфон", "наушник", "колонк", "часы", "зарядк", "аккумулятор",
+                    "пылесос", "утюг", "триммер", "бритва", "клавиатур", "мышь", "ноутбук", "монитор",
+                ]
+            )
         )
         is_accessory = any(
-            k in title_lower or k in all_corpus
+            k in title_lower
             for k in [
                 "браслет", "кольцо", "цепочк", "серьги", "кулон", "икон", "подвеск",
                 "гематит", "серебр", "золот", "бусин", "бижутери",
@@ -312,12 +355,39 @@ class ReviewAIAnalyzer:
             k in title_lower
             for k in ["кроссовк", "шапка", "обувь", "ботинк", "куртк", "платье", "брюки", "снуд", "носки"]
         )
-        is_cosmetics = any(
-            k in title_lower
-            for k in ["крем", "блеск", "губк", "помада", "сыворотка", "шампунь", "мыло", "маска", "духи"]
+        is_cosmetics = (
+            not is_consumable_household
+            and any(
+                k in title_lower
+                for k in ["крем", "блеск", "помада", "сыворотка", "шампунь", "мыло", "маска", "духи"]
+            )
         )
 
-        # Категориальные базы потребительских характеристик
+        household_pros = [
+            ("Высокая плотность многослойного материала и надежное удержание мелкой пыли и мусора.", [r"плотн", r"пыл", r"не рвут", r"не порвал", r"крепк", r"держ", r"фильтр", r"слой", r"многослойн"]),
+            ("Точное совпадение посадочного фланца/крепежа и хорошая совместимость с заявленными моделями техники.", [r"подошл", r"подход", r"модел", r"сел", r"встал", r"совместим", r"размер", r"клапан"]),
+            ("Прочность сварных швов и устойчивость материала к разрыву при заполнении.", [r"шов", r"швы", r"прочн", r"цел", r"качеств", r"надежн", r"не лопнул"]),
+            ("Оптимальный рабочий объем и выгодная стоимость комплекта для регулярной замены.", [r"объем", r"вместительн", r"хватает", r"комплект", r"набор", r"цена", r"выгодн", r"упаковк"]),
+            ("Удобство установки и гигиеничной утилизации использованного расходника.", [r"удобн", r"легко", r"менят", r"замен", r"чист", r"одноразов"]),
+        ]
+        household_cons = [
+            ("Необходимость сверять размеры и форму посадочной рамки перед заказом для отдельных моделей пылесосов.", [r"не подош", r"рамк", r"картон", r"пластик", r"вырез", r"подрезат", r"отверст", r"модел"]),
+            ("Снижение силы всасывания по мере плотного заполнения мешка мелкой строительной или бытовой пылью.", [r"тяг", r"всасыва", r"забива", r"быстро наполн", r"строительн"]),
+            ("Мягкость картонного/пластикового держателя по сравнению с оригинальными заводскими расходниками.", [r"тонк", r"мягк", r"картон", r"оригинал", r"гнется", r"хлипк"]),
+            ("Поставка в компактной мягкой упаковке, требующей аккуратности при транспортировке.", [r"упаковк", r"пакет", r"мятый", r"помял"]),
+        ]
+
+        decor_pros = [
+            ("Яркая насыщенная цветопередача, высокая четкость детализации и эстетичный вид в интерьере.", [r"ярк", r"красив", r"четк", r"цвет", r"интерьер", r"смотрится", r"печать", r"рисунок"]),
+            ("Аккуратное исполнение основы и надежная сборка без перекосов и видимых дефектов.", [r"аккуратн", r"ровн", r"качеств", r"подрамник", r"холст", r"сделан", r"крепк"]),
+            ("Полная готовность к размещению и наличие удобного крепления в комплекте.", [r"креплен", r"повесил", r"комплект", r"сразу", r"удобн"]),
+            ("Удачный вариант для подарка и создания уютной атмосферы в помещении.", [r"подарок", r"уют", r"комнат", r"восторг", r"понравил"]),
+        ]
+        decor_cons = [
+            ("Риск повреждения углов или поверхности при доставке без дополнительного защитного слоя.", [r"упаковк", r"угол", r"порвал", r"помял", r"пленк", r"коробк"]),
+            ("Незначительное отличие оттенков при домашнем освещении от студийных рендеров карточки.", [r"темн", r"светл", r"оттенок", r"цвет", r"фото", r"ожидал"]),
+        ]
+
         food_pros = [
             ("Высокие вкусовые качества: насыщенный классический вкус и сбалансированная сладость.", [r"вкус", r"сладк", r"шоколад", r"какао", r"вафл", r"хруст", r"понравил", r"аппетит"]),
             ("Свежесть продукта и строгое соблюдение регламентированных сроков годности.", [r"свеж", r"срок", r"годност", r"не просроч", r"мягк", r"хрустящ", r"дата"]),
@@ -396,8 +466,12 @@ class ReviewAIAnalyzer:
             "Стоимость без учета акций и скидок может восприниматься несколько завышенной.",
         ]
 
-        if is_food:
+        if is_consumable_household:
+            pool_p, pool_c = household_pros, household_cons
+        elif is_food:
             pool_p, pool_c = food_pros, food_cons
+        elif is_decor_home:
+            pool_p, pool_c = decor_pros, decor_cons
         elif is_tech:
             pool_p, pool_c = tech_pros, tech_cons
         elif is_accessory:
@@ -409,14 +483,12 @@ class ReviewAIAnalyzer:
         else:
             pool_p, pool_c = [], []
 
-        # Ранжирование достоинств по подтверждаемости в отзывах
         scored_p: list[tuple[int, str]] = []
         for text, patterns in pool_p:
             hits = sum(len(re.findall(p, pos_corpus)) for p in patterns)
             scored_p.append((hits, text))
         scored_p.sort(key=lambda x: x[0], reverse=True)
 
-        # Ранжирование недостатков по подтверждаемости в отзывах
         scored_c: list[tuple[int, str]] = []
         for text, patterns in pool_c:
             hits = sum(len(re.findall(p, neg_corpus)) for p in patterns)

@@ -18,6 +18,7 @@ from app.services.wb_internal.worker import (
     WBWorker,
     build_wb_v4_detail_url,
     fetch_wb_card_via_internal_api,
+    fetch_wb_cards_batch_via_internal_api,
     get_shared_wb_collector,
 )
 
@@ -34,6 +35,7 @@ __all__ = [
     "WBWorker",
     "build_wb_v4_detail_url",
     "fetch_wb_card_via_internal_api",
+    "fetch_wb_cards_batch_via_internal_api",
     "get_live_marketplace_currency_rates",
     "get_shared_wb_collector",
     "resolve_geo_zone",

@@ -86,7 +86,7 @@ class UserNotificationChannel(Base):
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True, autoincrement=True)
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
-    channel_type: Mapped[str] = mapped_column(String(32), nullable=False)  # telegram, webhook, email
+    channel_type: Mapped[str] = mapped_column(String(32), nullable=False)
     destination: Mapped[str] = mapped_column(String(512), nullable=False)
     channel_metadata: Mapped[dict[str, Any]] = mapped_column(JSONB, nullable=False, default=dict)
     is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
@@ -226,6 +226,7 @@ class Subscription(Base):
     user_id: Mapped[int] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
     plan_code: Mapped[str] = mapped_column(String(32), nullable=False, default="premium")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
+    auto_renew: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
     started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
     granted_by_admin_id: Mapped[Optional[int]] = mapped_column(BigInteger, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)

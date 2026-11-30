@@ -16,13 +16,11 @@ WB_ALL_POO_URL = "https://static-basket-01.wbbasket.ru/vol0/data/all-poo-fr-v11.
 CBR_DAILY_JSON_URL = "https://www.cbr-xml-daily.ru/daily_json.js"
 _PVZ_DISK_CACHE_PATH = Path("/tmp/wb_pvz_directory_v1.json")
 
-# Кэш справочника ПВЗ в памяти процесса: country_code ("by", "ru", "kz") -> list[dict]
 _PVZ_DIRECTORY_CACHE: dict[str, list[dict[str, Any]]] = {}
 _PVZ_CACHE_LOADED_AT: float = 0.0
 _PVZ_LOAD_LOCK: asyncio.Lock = asyncio.Lock()
 _PVZ_CACHE_TTL_SEC: float = 12 * 3600.0
 
-# Резервный набор реальных ПВЗ на случай недоступности внешнего CDN
 _FALLBACK_PVZ_BY_REGION: dict[str, list[dict[str, Any]]] = {
     "by_minsk": [
         {"id": 604, "address": "Минск, улица Червякова 5", "dest": -59249, "work_time": "10:00-21:00", "rating": 5.0},
@@ -62,7 +60,6 @@ _FALLBACK_PVZ_BY_REGION: dict[str, list[dict[str, Any]]] = {
     ],
 }
 
-# Кэш реальных курсов валют маркетплейса
 _MARKETPLACE_RATES_CACHE: dict[str, Any] = {
     "rates": {
         "RUB": 1.0,
@@ -121,7 +118,6 @@ async def ensure_pvz_directory_loaded() -> None:
     async with _PVZ_LOAD_LOCK:
         if _PVZ_DIRECTORY_CACHE and (time.monotonic() - _PVZ_CACHE_LOADED_AT) < _PVZ_CACHE_TTL_SEC:
             return
-        # 1. Быстрая загрузка с локального дискового кэша, если он свежий (< 12 часов)
         try:
             if _PVZ_DISK_CACHE_PATH.exists():
                 age_sec = time.time() - _PVZ_DISK_CACHE_PATH.stat().st_mtime
@@ -138,7 +134,6 @@ async def ensure_pvz_directory_loaded() -> None:
         except Exception as exc:
             logger.debug(f"PVZ disk cache read skipped: {exc}")
 
-        # 2. Загрузка актуального справочника с CDN и сохранение компактного кэша на диск
         try:
             async with httpx.AsyncClient(timeout=18.0, follow_redirects=True) as client:
                 resp = await client.get(WB_ALL_POO_URL)
@@ -180,7 +175,6 @@ async def search_pickup_points(
     city_lower = zone.city.lower().replace("ё", "е")
     q_norm = (query or "").strip().lower().replace("ё", "е")
 
-    # Если поисковый запрос не задан — не выгружаем весь список ПВЗ
     if not q_norm:
         return []
 
@@ -264,7 +258,6 @@ async def get_live_marketplace_currency_rates() -> dict[str, Any]:
 
     async with _RATES_LOCK:
         rates = dict(_MARKETPLACE_RATES_CACHE["rates"])
-        # 1. Пробуем вычислить точный внутренний курс напрямую из шлюза Wildberries v4/detail
         try:
             from app.services.wb_internal.worker import fetch_wb_card_via_internal_api
 
@@ -291,7 +284,6 @@ async def get_live_marketplace_currency_rates() -> dict[str, Any]:
         except Exception as exc:
             logger.debug(f"WB live currency probe warning: {exc}")
 
-        # 2. Дополняем/актуализируем официальным курсом ЦБ (для EUR и резерва)
         try:
             async with httpx.AsyncClient(timeout=6.0) as client:
                 resp = await client.get(CBR_DAILY_JSON_URL)

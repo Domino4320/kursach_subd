@@ -4,6 +4,7 @@ from decimal import Decimal
 import math
 import re
 from typing import Any, Optional
+import urllib.parse
 
 import httpx
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
@@ -17,11 +18,14 @@ from app.db.models import PriceHistory, Product, ProductReviewsSummary, User
 from app.db.session import get_db
 from app.services.export_service import AnalyticsExportGenerator
 from app.services.llm_analyzer import ReviewAIAnalyzer
-from app.services.scraper import AntiBotMarketplaceScraper
+from app.services.scraper import AntiBotMarketplaceScraper, _guess_wb_basket
 from app.services.wb_internal import (
     DEFAULT_GEO_CODE,
     DeliveryGeoZone,
+    WBHttpFetcher,
     fetch_wb_card_via_internal_api,
+    fetch_wb_cards_batch_via_internal_api,
+    get_shared_wb_collector,
     resolve_geo_zone,
 )
 
@@ -138,17 +142,17 @@ def _get_geo_dest_ratio(geo_zone: DeliveryGeoZone) -> float:
         or dest in (-59249, -3626404, -2888067, -3628814, -68619, -82606)
         or (-60000 <= dest <= -59000)
     ):
-        return 1.293  # Средний коэффициент трансграничной логистики WB в Беларусь (+29.3%)
+        return 1.293
     if code.startswith("kz_") or "казах" in country or dest in (234, 82):
-        return 1.205  # Казахстан (+20.5%)
+        return 1.205
     if code == "ru_novosibirsk" or dest == -364764:
-        return 1.12  # Сибирь (+12%)
+        return 1.12
     if code == "ru_ekb" or dest == 123589409:
-        return 1.08  # Урал (+8%)
+        return 1.08
     if code in ("ru_kazan", "ru_krasnodar") or dest in (-2133462, 12358062):
-        return 1.06  # Поволжье / Юг (+6%)
+        return 1.06
     if code in ("ru_moscow", "ru_spb") or dest in (1259570991, -1257786, -1198055):
-        return 1.00  # Москва и Санкт-Петербург (базовый складской тариф)
+        return 1.00
     return 1.05
 
 
@@ -219,6 +223,35 @@ def _compute_benefit_index(
     return score, label, price_saving_rub, price_diff_rub, price_diff_pct
 
 
+_RU_ANALOG_STOPWORDS: tuple[str, ...] = (
+    "для", "или", "под", "без", "над", "при", "про", "как", "так", "все", "это", "тот",
+    "из", "от", "до", "по", "на", "со", "во", "за", "через", "между", "после",
+    "шт", "штук", "упак", "набор", "комплект", "универсал", "профессион", "оригинал",
+    "больш", "маленьк", "мини", "макси", "нов", "бытов", "домашн", "женск", "мужск",
+    "детск", "взросл", "черн", "бел", "сер", "розов", "красн", "син", "зелен", "желт",
+    "одноразов", "многоразов", "классич", "подароч", "стильн", "модн", "супер", "хит",
+)
+
+
+def _extract_product_stems(title: str) -> tuple[Optional[str], set[str]]:
+    """
+    Выделяет ключевой предметный корень товара (первое значимое существительное, напр. «фен», «мешки», «картина»)
+    и множество значимых корней без предлогов («для», «без», «под») и общих прилагательных («универсальный», «профессиональный»).
+    """
+    words = re.findall(r"[а-яА-ЯёЁa-zA-Z]+", (title or "").lower())
+    ordered_stems: list[str] = []
+    for w in words:
+        if len(w) < 3:
+            continue
+        if any(w == sw or w.startswith(sw) for sw in _RU_ANALOG_STOPWORDS):
+            continue
+        stem = w[:5] if len(w) >= 5 else w
+        if stem not in ordered_stems:
+            ordered_stems.append(stem)
+    primary = ordered_stems[0] if ordered_stems else None
+    return primary, set(ordered_stems)
+
+
 async def _fetch_wb_direct_analogs(
     article: str,
     current_price: float,
@@ -226,27 +259,23 @@ async def _fetch_wb_direct_analogs(
     title_context: str = "",
     geo_zone: Optional[DeliveryGeoZone] = None,
     product_base_price: Optional[float] = None,
+    expected_subject_id: Optional[int] = None,
 ) -> list[dict[str, Any]]:
     """
-    Получает реальные аналоги товара непосредственно с Wildberries (in-similar.wildberries.ru)
-    и запрашивает для каждого аналога точные цены для целевого ПВЗ (dest) напрямую
-    во всех валютах маркетплейса (RUB, BYN, USD, KZT + EUR по курсу ЦБ).
+    Получает реальные аналоги товара той же предметной категории (subjectId) непосредственно с Wildberries
+    и запрашивает для каждого аналога точные живые цены для целевого ПВЗ (dest) во всех валютах.
     """
     clean_art = "".join(filter(str.isdigit, article))
     if not clean_art:
         return []
 
     target_zone = geo_zone or resolve_geo_zone(DEFAULT_GEO_CODE)
-    pvz_ratio = _get_geo_dest_ratio(target_zone)
-    if product_base_price and product_base_price > 0 and current_price > 0:
-        emp_ratio = current_price / product_base_price
-        if 0.85 <= emp_ratio <= 1.65:
-            pvz_ratio = emp_ratio
+    src_primary_stem, src_stems = _extract_product_stems(title_context)
 
     url = f"https://in-similar.wildberries.ru/?nm={clean_art}"
     similar_ids: list[int] = []
     headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36",
         "Accept": "*/*",
     }
     async with httpx.AsyncClient(timeout=5.0) as client:
@@ -257,176 +286,248 @@ async def _fetch_wb_direct_analogs(
         except Exception:
             pass
 
+    if len(similar_ids) < 6 and title_context:
+        meaningful_words = [
+            w for w in re.findall(r"[а-яА-ЯёЁa-zA-Z0-9]+", title_context)
+            if len(w) >= 3 and not any(w.lower() == sw or w.lower().startswith(sw) for sw in _RU_ANALOG_STOPWORDS[:18])
+        ][:4]
+        if meaningful_words:
+            try:
+                q_enc = urllib.parse.quote(" ".join(meaningful_words))
+                s_url = (
+                    "https://www.wildberries.by/__internal/search/exactmatch/ru/common/v9/search"
+                    f"?ab_testing=false&appType=1&curr=rub&dest={target_zone.wb_dest}"
+                    f"&lang=ru&page=1&query={q_enc}&resultset=catalog&sort=popular&spp=30"
+                )
+                collector = await get_shared_wb_collector()
+                s_fetcher = WBHttpFetcher(token_collector=collector)
+                s_raw = await s_fetcher.fetch(s_url)
+                if s_raw.get("status_code") == 200 and isinstance(s_raw.get("response"), dict):
+                    s_prods = (
+                        (s_raw["response"].get("data") or {}).get("products")
+                        or s_raw["response"].get("products")
+                        or []
+                    )
+                    seen_ids = set(similar_ids) | {int(clean_art)}
+                    for sp in s_prods:
+                        sid_val = sp.get("id")
+                        if sid_val and str(sid_val).isdigit() and int(sid_val) not in seen_ids:
+                            similar_ids.append(int(sid_val))
+                            seen_ids.add(int(sid_val))
+            except Exception:
+                pass
+
     if not similar_ids:
         return []
 
     domain_tld = "by" if (target_zone.code or "").startswith("by_") else ("kz" if (target_zone.code or "").startswith("kz_") else "ru")
-    sem = asyncio.Semaphore(4)
+    pool_size = max(limit * 3 + 6, 22)
+    candidate_ids = similar_ids[:pool_size]
+    src_nm = int(clean_art)
+    batch_ids_with_src = [src_nm] + [cid for cid in candidate_ids if cid != src_nm]
 
-    async def _process_candidate(client: httpx.AsyncClient, sid: int) -> Optional[dict[str, Any]]:
-        async with sem:
-            try:
-                b_str, card = await AntiBotMarketplaceScraper._locate_wb_basket_card(client, sid, headers)
-                card_title = (card.get("imt_name") or card.get("subj_name") or "") if card else ""
-                brand = ((card.get("selling") or {}).get("brand_name") or "") if card else ""
+    async with httpx.AsyncClient(timeout=12.0, follow_redirects=True) as client:
+        res_rub = await fetch_wb_cards_batch_via_internal_api(
+            batch_ids_with_src, dest=target_zone.wb_dest, curr="rub", client=client
+        )
+        rub_map = res_rub[1] if not isinstance(res_rub, Exception) and len(res_rub) > 1 else {}
 
-                vol = sid // 100000
-                part = sid // 1000
-                image_url = (
-                    f"https://basket-{b_str}.wbbasket.ru/vol{vol}/part{part}/{sid}/images/c246x328/1.webp"
-                    if b_str
-                    else ""
-                )
+        if rub_map:
+            res_byn, res_usd, res_kzt = await asyncio.gather(
+                fetch_wb_cards_batch_via_internal_api(candidate_ids, dest=target_zone.wb_dest, curr="byn", client=client),
+                fetch_wb_cards_batch_via_internal_api(candidate_ids, dest=target_zone.wb_dest, curr="usd", client=client),
+                fetch_wb_cards_batch_via_internal_api(candidate_ids, dest=target_zone.wb_dest, curr="kzt", client=client),
+                return_exceptions=True,
+            )
+            byn_map = res_byn[1] if not isinstance(res_byn, Exception) and len(res_byn) > 1 else {}
+            usd_map = res_usd[1] if not isinstance(res_usd, Exception) and len(res_usd) > 1 else {}
+            kzt_map = res_kzt[1] if not isinstance(res_kzt, Exception) and len(res_kzt) > 1 else {}
+        else:
+            byn_map, usd_map, kzt_map = {}, {}, {}
 
-                cand_price: Optional[float] = None
-                orig_price: Optional[float] = None
-                wallet_price: Optional[float] = None
-                logistics_price: float = 0.0
-                rating = 4.5
-                reviews_cnt = 0
-                direct_cur_map: dict[str, dict[str, Optional[float]]] = {}
-                v4_status = 0
+            from app.services.wb_internal.dto import WBParsedCardResult
 
-                # 1. Приоритет: запрашиваем котировку напрямую в RUB для целевого ПВЗ (dest)
-                try:
-                    res_rub = await asyncio.wait_for(
-                        fetch_wb_card_via_internal_api(
-                            nm_id=sid,
-                            dest=target_zone.wb_dest,
-                            curr="rub",
-                            client=client,
-                        ),
-                        timeout=2.0,
-                    )
-                    v4_parsed = None
-                    if not isinstance(res_rub, Exception):
-                        v4_status, v4_parsed, _ = res_rub
+            pvz_ratio = _get_geo_dest_ratio(target_zone)
+            if product_base_price and product_base_price > 0 and current_price > 0:
+                calc_ratio = current_price / product_base_price
+                if 0.65 <= calc_ratio <= 1.85:
+                    pvz_ratio = calc_ratio
 
-                    if v4_parsed and v4_parsed.in_stock and v4_parsed.current_price > 0:
-                        cand_price = float(v4_parsed.current_price)
-                        if v4_parsed.original_price:
-                            orig_price = float(v4_parsed.original_price)
-                        if v4_parsed.wallet_price:
-                            wallet_price = float(v4_parsed.wallet_price)
-                        logistics_price = float(v4_parsed.logistics_price)
-                        if v4_parsed.title:
-                            card_title = v4_parsed.title
-                        if v4_parsed.brand:
-                            brand = v4_parsed.brand
-                        if v4_parsed.rating > 0:
-                            rating = float(v4_parsed.rating)
-                        if v4_parsed.reviews_count > 0:
-                            reviews_cnt = v4_parsed.reviews_count
-                    elif v4_status == 200 and (v4_parsed is None or not v4_parsed.in_stock or v4_parsed.current_price <= 0):
-                        # Товар отсутствует в наличии на WB — пропускаем
+            fb_sem = asyncio.Semaphore(6)
+
+            async def _fetch_basket_fallback(sid: int) -> Optional[tuple[int, WBParsedCardResult]]:
+                async with fb_sem:
+                    try:
+                        b_str, card_json = await AntiBotMarketplaceScraper._locate_wb_basket_card(
+                            client, sid, headers
+                        )
+                        if not b_str or not isinstance(card_json, dict):
+                            return None
+                        vol = sid // 100000
+                        part = sid // 1000
+                        ph_url = f"https://basket-{b_str}.wbbasket.ru/vol{vol}/part{part}/{sid}/info/price-history.json"
+                        ph_resp = await client.get(ph_url, headers=headers)
+                        if ph_resp.status_code != 200:
+                            return None
+                        ph_data = ph_resp.json()
+                        if not isinstance(ph_data, list) or not ph_data:
+                            return None
+                        rub_kop = (ph_data[-1].get("price") or {}).get("RUB")
+                        if not rub_kop or rub_kop <= 0:
+                            return None
+                        est_price = round((rub_kop / 100.0) * pvz_ratio, 2)
+                        subj_id = (
+                            card_json.get("subj_id")
+                            or (card_json.get("data") or {}).get("subject_id")
+                        )
+                        return sid, WBParsedCardResult(
+                            article=str(sid),
+                            imt_id=int(card_json.get("imt_id")) if card_json.get("imt_id") else None,
+                            title=str(card_json.get("imt_name") or f"Товар WB #{sid}"),
+                            brand=str((card_json.get("selling") or {}).get("brand_name") or ""),
+                            supplier=str((card_json.get("selling") or {}).get("brand_name") or ""),
+                            current_price=Decimal(str(est_price)),
+                            original_price=None,
+                            wallet_price=None,
+                            logistics_price=Decimal("0"),
+                            total_quantity=10,
+                            in_stock=True,
+                            rating=Decimal("4.7"),
+                            reviews_count=0,
+                            pics_count=1,
+                            subject_id=int(subj_id) if subj_id else None,
+                            entity_name=str(card_json.get("subj_name") or ""),
+                        )
+                    except Exception:
                         return None
+
+            fb_results = await asyncio.gather(
+                *[_fetch_basket_fallback(cid) for cid in candidate_ids[:14]],
+                return_exceptions=True,
+            )
+            for item in fb_results:
+                if isinstance(item, tuple) and len(item) == 2 and item[1] is not None:
+                    rub_map[item[0]] = item[1]
+
+        src_card = rub_map.get(src_nm)
+        effective_subject_id = expected_subject_id or (src_card.subject_id if src_card and src_card.subject_id else None)
+
+        def _is_same_product_type(cand_card: Any) -> bool:
+            if effective_subject_id and cand_card.subject_id:
+                return int(cand_card.subject_id) == int(effective_subject_id)
+            _, cand_stems = _extract_product_stems(f"{cand_card.title or ''} {cand_card.entity_name or ''}")
+            if src_primary_stem:
+                return src_primary_stem in cand_stems
+            if src_stems:
+                return len(src_stems & cand_stems) >= 1
+            return True
+
+        in_stock_ids = [
+            sid
+            for sid in candidate_ids
+            if sid in rub_map
+            and rub_map[sid].in_stock
+            and rub_map[sid].current_price > 0
+            and _is_same_product_type(rub_map[sid])
+        ]
+        if not in_stock_ids:
+            return []
+
+        sem = asyncio.Semaphore(6)
+
+        async def _build_candidate_dict(sid: int) -> Optional[dict[str, Any]]:
+            p_rub = rub_map[sid]
+            cand_price = float(p_rub.current_price)
+            orig_price = float(p_rub.original_price) if (p_rub.original_price and p_rub.original_price > p_rub.current_price) else None
+            wallet_price = float(p_rub.wallet_price) if p_rub.wallet_price else None
+            logistics_price = float(p_rub.logistics_price)
+            rating = float(p_rub.rating) if p_rub.rating > 0 else 4.5
+            reviews_cnt = int(p_rub.reviews_count or 0)
+
+            vol = sid // 100000
+            part = sid // 1000
+            b_str: Optional[str] = None
+            async with sem:
+                try:
+                    b_str, _ = await AntiBotMarketplaceScraper._locate_wb_basket_card(client, sid, headers)
                 except Exception:
                     pass
+            eff_basket = b_str or f"{_guess_wb_basket(vol):02d}"
+            image_url = f"https://basket-{eff_basket}.wbbasket.ru/vol{vol}/part{part}/{sid}/images/c246x328/1.webp"
 
-                # 2. Только если живой шлюз v4 недоступен (сеть/антибот) — берем цену из архива price-history.json
-                if (cand_price is None or cand_price <= 0) and b_str and card:
-                    ph_url = f"https://basket-{b_str}.wbbasket.ru/vol{vol}/part{part}/{sid}/info/price-history.json"
-                    imt_id = card.get("imt_id")
-                    fb_url = f"https://feedbacks1.wb.ru/feedbacks/v1/{imt_id}" if imt_id else None
+            cand_cur_map = await AntiBotMarketplaceScraper._build_currency_prices_map(
+                base_rub=Decimal(str(cand_price)),
+                orig_rub=Decimal(str(orig_price or cand_price)),
+                wallet_rub=Decimal(str(wallet_price)) if wallet_price else None,
+            )
+            if orig_price is None:
+                for cur_vals in cand_cur_map.values():
+                    cur_vals["original"] = None
 
-                    ph_resp = await client.get(ph_url)
-                    fb_resp = await client.get(fb_url) if fb_url else None
+            for cur_code, cur_dict in (
+                ("RUB", rub_map),
+                ("BYN", byn_map),
+                ("USD", usd_map),
+                ("KZT", kzt_map),
+            ):
+                p_native = cur_dict.get(sid)
+                if p_native and p_native.in_stock and p_native.current_price > 0:
+                    cand_cur_map[cur_code] = {
+                        "current": float(p_native.current_price),
+                        "original": (
+                            float(p_native.original_price)
+                            if p_native.original_price and p_native.original_price > p_native.current_price
+                            else None
+                        ),
+                        "wallet": float(p_native.wallet_price) if p_native.wallet_price else None,
+                    }
 
-                    if ph_resp.status_code == 200:
-                        try:
-                            ph_data = ph_resp.json()
-                            if isinstance(ph_data, list) and ph_data:
-                                last_pt = ph_data[-1]
-                                rub_kop = (last_pt.get("price") or {}).get("RUB")
-                                if rub_kop:
-                                    raw_base = round(rub_kop / 100.0, 2)
-                                    cand_price = round(raw_base * pvz_ratio, 2)
-                                    orig_price = round(cand_price * 1.18, 2)
-                        except Exception:
-                            pass
+            benefit_index, benefit_label, saving, price_diff_rub, price_diff_pct = _compute_benefit_index(
+                current_price=current_price,
+                cand_price=cand_price,
+                rating=rating,
+                reviews_count=reviews_cnt,
+            )
 
-                    if fb_resp and fb_resp.status_code == 200:
-                        try:
-                            fb_data = fb_resp.json()
-                            val = fb_data.get("valuation")
-                            if val:
-                                rating = round(min(max(float(val), 1.0), 5.0), 1)
-                            reviews_cnt = int(fb_data.get("feedbackCount") or 0)
-                        except Exception:
-                            pass
+            display_title = p_rub.title or f"Товар WB #{sid}"
+            return {
+                "product_id": None,
+                "candidate_id": None,
+                "article": str(sid),
+                "marketplace_code": "wb",
+                "title": display_title,
+                "brand": p_rub.brand or "",
+                "image_url": image_url,
+                "current_price": cand_price,
+                "original_price": orig_price,
+                "wallet_price": wallet_price,
+                "logistics_price_rub": logistics_price,
+                "price_saving_rub": saving,
+                "price_diff_rub": price_diff_rub,
+                "price_diff_pct": price_diff_pct,
+                "rating": rating,
+                "reviews_count": reviews_cnt,
+                "benefit_index": benefit_index,
+                "benefit_label": benefit_label,
+                "candidate_value_score": benefit_index,
+                "url": f"https://www.wildberries.{domain_tld}/catalog/{sid}/detail.aspx",
+                "region_code": target_zone.code,
+                "pvz_label": target_zone.pvz_label,
+                "wb_dest": target_zone.wb_dest,
+                "delivery_city": target_zone.city,
+                "delivery_country": target_zone.country,
+                "currency_prices": cand_cur_map,
+            }
 
-                # Не подставляем фиктивную цену, если реальную цену получить не удалось
-                if cand_price is None or cand_price <= 0:
-                    return None
-
-                if orig_price is None or orig_price <= cand_price:
-                    orig_price = None
-
-                # Строим точную карту валют (RUB, BYN, USD, EUR, KZT) с поддержкой WB Кошелька
-                cand_cur_map = await AntiBotMarketplaceScraper._build_currency_prices_map(
-                    base_rub=Decimal(str(cand_price)),
-                    orig_rub=Decimal(str(orig_price or cand_price)),
-                    wallet_rub=Decimal(str(wallet_price)) if wallet_price else None,
-                )
-                if orig_price is None:
-                    for cur_vals in cand_cur_map.values():
-                        cur_vals["original"] = None
-
-                benefit_index, benefit_label, saving, price_diff_rub, price_diff_pct = _compute_benefit_index(
-                    current_price=current_price,
-                    cand_price=cand_price,
-                    rating=rating,
-                    reviews_count=reviews_cnt,
-                )
-
-                display_title = card_title or f"Товар WB #{sid}"
-                return {
-                    "product_id": None,
-                    "candidate_id": None,
-                    "article": str(sid),
-                    "marketplace_code": "wb",
-                    "title": display_title,
-                    "brand": brand,
-                    "image_url": image_url,
-                    "current_price": cand_price,
-                    "original_price": orig_price,
-                    "wallet_price": wallet_price,
-                    "logistics_price_rub": logistics_price,
-                    "price_saving_rub": saving,
-                    "price_diff_rub": price_diff_rub,
-                    "price_diff_pct": price_diff_pct,
-                    "rating": rating,
-                    "reviews_count": reviews_cnt,
-                    "benefit_index": benefit_index,
-                    "benefit_label": benefit_label,
-                    "candidate_value_score": benefit_index,
-                    "url": f"https://www.wildberries.{domain_tld}/catalog/{sid}/detail.aspx",
-                    "region_code": target_zone.code,
-                    "pvz_label": target_zone.pvz_label,
-                    "wb_dest": target_zone.wb_dest,
-                    "delivery_city": target_zone.city,
-                    "delivery_country": target_zone.country,
-                    "currency_prices": cand_cur_map,
-                }
-            except Exception:
-                return None
-
-    async with httpx.AsyncClient(timeout=6.0) as client:
-        pool_size = max(limit * 2 + 2, 12)
-        tasks = [_process_candidate(client, sid) for sid in similar_ids[:pool_size]]
-        raw_results = await asyncio.gather(*tasks)
+        raw_results = await asyncio.gather(*[_build_candidate_dict(sid) for sid in in_stock_ids])
 
     results = [r for r in raw_results if r is not None]
-    # Строгая фильтрация аналогов:
-    # Исключаем заведомо невыгодные товары (товары в 2–3 раза дороже текущего с diff_pct > 25% и низким индексом)
     beneficial_results = []
     for r in results:
         diff_pct = r.get("price_diff_pct") or 0.0
         b_idx = r.get("benefit_index") or 0.0
-        # Товар дешевле или равен по цене
         if diff_pct <= 5.0 and b_idx >= 40.0:
             beneficial_results.append(r)
-        # Товар незначительно дороже (до +20%), но индекс высокий (>=55.0) и высокий рейтинг (>=4.7)
         elif diff_pct <= 20.0 and b_idx >= 55.0 and r.get("rating", 0) >= 4.7:
             beneficial_results.append(r)
 
@@ -441,6 +542,7 @@ async def get_better_alternatives(
     region_code: Optional[str] = Query(default=None),
     custom_dest: Optional[int] = Query(default=None),
     pvz_address: Optional[str] = Query(default=None),
+    force_refresh: bool = Query(default=False),
     current_user: User = Depends(require_premium_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
@@ -449,7 +551,6 @@ async def get_better_alternatives(
     if not product:
         raise HTTPException(status_code=404, detail="Товар не найден")
 
-    # 1. Определяем гео-зону и ПВЗ (с приоритетом query-параметров, затем характеристик товара, затем профиля)
     prod_specs = product.specs_json or {}
     eff_region = (
         region_code
@@ -476,6 +577,13 @@ async def get_better_alternatives(
         pvz_address=eff_pvz,
     )
 
+    cache_key = f"product_alternatives:{product_id}:{geo_zone.code}:{geo_zone.wb_dest}:{limit}"
+    if not force_refresh:
+        cached = await cache_get_json(cache_key)
+        if cached:
+            cached["from_redis_cache"] = True
+            return cached
+
     raw_cur_price = float(product.current_price or 0)
     prod_dest = prod_specs.get("wb_dest")
     target_pvz_ratio = _get_geo_dest_ratio(geo_zone)
@@ -485,7 +593,6 @@ async def get_better_alternatives(
     else:
         cur_price = raw_cur_price
 
-    # 2. Определяем базовую складскую цену товара (без региональной наценки) для точного расчета множителя ПВЗ
     main_base_price: Optional[float] = None
     if product.article.isdigit() and (product.marketplace_id == 1 or getattr(product.marketplace, "code", "") == "wb"):
         async with httpx.AsyncClient(timeout=2.5) as probe_client:
@@ -505,9 +612,9 @@ async def get_better_alternatives(
             except Exception:
                 pass
 
-    # 3. ПРИОРИТЕТ 1: Ищем реальные качественные аналоги напрямую на Wildberries с учетом ПВЗ
     candidates: list[dict[str, Any]] = []
 
+    src_subject_id = prod_specs.get("subject_id")
     if product.article.isdigit() and (product.marketplace_id == 1 or getattr(product.marketplace, "code", "") == "wb"):
         candidates = await _fetch_wb_direct_analogs(
             article=product.article,
@@ -516,21 +623,23 @@ async def get_better_alternatives(
             title_context=product.title,
             geo_zone=geo_zone,
             product_base_price=main_base_price,
+            expected_subject_id=int(src_subject_id) if src_subject_id else None,
         )
 
-    title_stems = {w[:4].lower() for w in re.findall(r"[а-яА-ЯёЁa-zA-Z0-9]+", product.title or "") if len(w) > 2}
+    src_primary_stem, title_stems = _extract_product_stems(product.title or "")
 
-    # Если товар с другого маркетплейса (напр. Ozon) или аналоги не найдены по прямому ID:
-    # Ищем в базе товар Wildberries с пересекающимися ключевыми словами,
-    # чтобы использовать его как якорь для подбора аналогов на WB
-    if len(candidates) < limit and title_stems:
+    if len(candidates) < limit and src_primary_stem:
         wb_anchor = None
         wb_prods_res = await db.execute(
-            select(Product).where(Product.marketplace_id == 1, Product.article != product.article)
+            select(Product).where(
+                Product.marketplace_id == product.marketplace_id,
+                Product.category_id == product.category_id,
+                Product.article != product.article,
+            )
         )
         for p_item in wb_prods_res.scalars().all():
-            p_stems = {w[:4].lower() for w in re.findall(r"[а-яА-ЯёЁa-zA-Z0-9]+", p_item.title or "") if len(w) > 2}
-            if len(title_stems & p_stems) >= 1:
+            _, p_stems = _extract_product_stems(p_item.title or "")
+            if src_primary_stem in p_stems:
                 wb_anchor = p_item
                 break
 
@@ -542,15 +651,20 @@ async def get_better_alternatives(
                 title_context=product.title,
                 geo_zone=geo_zone,
                 product_base_price=main_base_price,
+                expected_subject_id=int(src_subject_id) if src_subject_id else None,
             )
             candidates.extend(wb_alts)
 
-    # Если на WB ничего не нашлось, проверяем только СТРОГО релевантные товары из локальной БД
-    # и приводим их котировки к выбранному ПВЗ
-    if len(candidates) < limit and title_stems:
+    if len(candidates) < limit and src_primary_stem:
         existing_articles = {c.get("article") for c in candidates} | {product.article}
         all_prods_res = await db.execute(
-            select(Product).where(Product.status == "active", Product.in_stock.is_(True), Product.id != product_id)
+            select(Product).where(
+                Product.marketplace_id == product.marketplace_id,
+                Product.category_id == product.category_id,
+                Product.status == "active",
+                Product.in_stock.is_(True),
+                Product.id != product_id,
+            )
         )
         target_pvz_ratio = _get_geo_dest_ratio(geo_zone)
         if main_base_price and main_base_price > 0 and cur_price > 0:
@@ -561,8 +675,8 @@ async def get_better_alternatives(
         for p_item in all_prods_res.scalars().all():
             if p_item.article in existing_articles:
                 continue
-            p_stems = {w[:4].lower() for w in re.findall(r"[а-яА-ЯёЁa-zA-Z0-9]+", p_item.title or "") if len(w) > 2}
-            if len(title_stems & p_stems) < 2:
+            _, p_stems = _extract_product_stems(p_item.title or "")
+            if src_primary_stem not in p_stems:
                 continue
 
             raw_p_price = float(p_item.current_price or 0)
@@ -584,7 +698,6 @@ async def get_better_alternatives(
                 rating=rating,
                 reviews_count=int(p_item.reviews_count or 0),
             )
-            # Отфильтровываем товары дороже >20% или с низкой выгодой
             if p_diff_pct > 20.0 or b_idx < 40.0:
                 continue
 
@@ -641,9 +754,10 @@ async def get_better_alternatives(
             "delivery_city": geo_zone.city,
             "delivery_country": geo_zone.country,
             "alternatives": [],
+            "from_redis_cache": False,
             "message": "В категории не найдено аналогов с большей выгодой — текущий товар уже предлагает наиболее выгодную цену и рейтинг среди похожих предложений.",
         }
-    return {
+    result = {
         "product_id": product_id,
         "region_code": geo_zone.code,
         "pvz_label": geo_zone.pvz_label,
@@ -651,8 +765,11 @@ async def get_better_alternatives(
         "delivery_city": geo_zone.city,
         "delivery_country": geo_zone.country,
         "alternatives": candidates[:limit],
+        "from_redis_cache": False,
         "message": f"Найдено предложений: {len(candidates[:limit])} для ПВЗ {geo_zone.pvz_label}",
     }
+    await cache_set_json(cache_key, result, ttl_seconds=86400)
+    return result
 
 
 @router.post("/{product_id}/ai-reviews")

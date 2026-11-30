@@ -1,6 +1,5 @@
 <template>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 py-8 space-y-6">
-    <!-- Навигация назад и выбор периода -->
     <div class="flex flex-wrap items-center justify-between gap-4">
       <router-link to="/app/dashboard" class="btn-secondary !py-2 !text-xs">
         ← К списку товаров
@@ -24,7 +23,6 @@
     </div>
 
     <template v-else-if="product">
-      <!-- Шапка товара -->
       <div class="saas-card p-6 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
         <div class="lg:col-span-3 flex justify-center">
           <img
@@ -55,13 +53,12 @@
             {{ product.title }}
           </h1>
 
-          <!-- Индикатор честности скидки -->
           <div
             v-if="analytics?.is_fake_discount"
             class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200"
           >
-            <span class="font-semibold">Внимание: признак завышенной старой цены.</span>
-            Зачеркнутая цена продавца ({{ formatRub(product.original_price) }}) существенно превышает медианную цену за 60 дней ({{ formatRub(analytics.median_price) }}).
+            <span class="font-semibold">Внимание: признак искусственной скидки (завышенной старой цены).</span>
+            Зачеркнутая цена продавца ({{ formatRub(product.original_price, product, 'original') }}) существенно превышает реальную историческую медиану ({{ formatRub(analytics.median_price) }}) и не подтверждается историей продаж.
           </div>
           <div
             v-else
@@ -92,7 +89,6 @@
               </a>
             </div>
 
-            <!-- Выбор города и поиск конкретного адреса ПВЗ -->
             <div class="pt-1 space-y-2">
               <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
                 <div class="md:col-span-4">
@@ -128,7 +124,6 @@
                 </div>
               </div>
 
-              <!-- Результаты поиска ПВЗ в карточке товара -->
               <div
                 v-if="detailPvzSearched"
                 class="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F1318] overflow-hidden"
@@ -165,7 +160,6 @@
         </div>
       </div>
 
-      <!-- Вкладки разделов аналитики товара -->
       <div class="border-b border-slate-200 dark:border-slate-800 flex items-center gap-2 overflow-x-auto text-sm font-medium">
         <button
           v-for="t in productTabs"
@@ -178,7 +172,6 @@
         </button>
       </div>
 
-      <!-- ВКЛАДКА 1: График истории цен и базовые показатели -->
       <div v-if="activeTab === 'overview'" class="space-y-6">
         <div v-if="analytics" class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
           <div class="saas-card p-4">
@@ -220,7 +213,6 @@
         </div>
       </div>
 
-      <!-- ВКЛАДКА 2: Прогноз динамики цен (7 дней) -->
       <div v-if="activeTab === 'forecast'" class="saas-card p-6 space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -277,7 +269,6 @@
         </template>
       </div>
 
-      <!-- ВКЛАДКА 3: ИИ-выжимка по отзывам покупателей -->
       <div v-if="activeTab === 'ai'" class="saas-card p-6 space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -334,7 +325,6 @@
         </div>
       </div>
 
-      <!-- ВКЛАДКА 4: Поиск выгодных аналогов -->
       <div v-if="activeTab === 'alternatives'" class="saas-card p-6 space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-4">
           <div>
@@ -354,7 +344,6 @@
           </button>
         </div>
 
-        <!-- Индикатор пункта выдачи (ПВЗ) для аналогов -->
         <div class="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200 dark:border-slate-800 text-xs">
           <div class="flex items-center gap-2 truncate">
             <span class="text-indigo-600 dark:text-indigo-400 font-semibold">📍 ПВЗ доставки:</span>
@@ -471,7 +460,6 @@
         </div>
       </div>
 
-      <!-- ВКЛАДКА 5: Экспорт отчетов -->
       <div v-if="activeTab === 'export'" class="saas-card p-6 space-y-5">
         <div>
           <h2 class="text-lg font-bold text-slate-900 dark:text-white">Экспорт истории цен и аналитики</h2>
@@ -662,7 +650,12 @@ const loadCoreData = async () => {
   const pid = route.params.id
   loading.value = true
   forecast.value = null
+  forecastError.value = ''
   aiSummary.value = null
+  aiError.value = ''
+  alternatives.value = []
+  altMessage.value = ''
+  altError.value = ''
   try {
     const [detailRes, basicRes, histRes, regRes] = await Promise.all([
       api.get(`/products/${pid}/detail`),
@@ -670,6 +663,7 @@ const loadCoreData = async () => {
       api.get(`/analytics/${pid}/history`, { params: { days: periodDays.value } }),
       api.get('/products/regions').catch(() => ({ data: [] })),
     ])
+    if (String(route.params.id) !== String(pid)) return
     if (Array.isArray(regRes.data) && regRes.data.length > 0) {
       regionsList.value = regRes.data
     }
@@ -678,7 +672,9 @@ const loadCoreData = async () => {
     analytics.value = basicRes.data
     historyPoints.value = histRes.data.points
   } finally {
-    loading.value = false
+    if (String(route.params.id) === String(pid)) {
+      loading.value = false
+    }
   }
 }
 
@@ -747,17 +743,24 @@ const loadForecast = async () => {
 }
 
 const generateAiSummary = async (forceRefresh = false) => {
+  const requestedPid = String(route.params.id)
   aiError.value = ''
   loadingAi.value = true
   try {
-    const res = await api.post(`/analytics/${route.params.id}/ai-reviews`, null, {
+    const res = await api.post(`/analytics/${requestedPid}/ai-reviews`, null, {
       params: { force_refresh: forceRefresh },
     })
-    aiSummary.value = res.data
+    if (String(route.params.id) === requestedPid) {
+      aiSummary.value = res.data
+    }
   } catch (err) {
-    aiError.value = err.response?.data?.detail || 'Не удалось проанализировать отзывы'
+    if (String(route.params.id) === requestedPid) {
+      aiError.value = err.response?.data?.detail || 'Не удалось проанализировать отзывы'
+    }
   } finally {
-    loadingAi.value = false
+    if (String(route.params.id) === requestedPid) {
+      loadingAi.value = false
+    }
   }
 }
 
@@ -776,7 +779,11 @@ const loadAlternatives = async () => {
     altMessage.value = res.data.message || ''
     altPvzLabel.value = res.data.pvz_label || product.value?.pvz_label || ''
   } catch (err) {
-    altError.value = err.response?.data?.detail || 'Поиск аналогов доступен на тарифе PRO'
+    if (err.response?.status === 403) {
+      altError.value = err.response?.data?.detail || 'Поиск аналогов доступен на тарифе PRO'
+    } else {
+      altError.value = err.response?.data?.detail || 'Не удалось загрузить аналоги (таймаут шлюза Wildberries). Нажмите «Обновить».'
+    }
   } finally {
     loadingAlt.value = false
   }
@@ -824,14 +831,17 @@ const downloadExport = async (fmt) => {
   }
 }
 
-
 watch(activeTab, (tab) => {
   if (tab === 'forecast' && !forecast.value) loadForecast()
   if (tab === 'alternatives' && !alternatives.value.length) loadAlternatives()
 })
 
-watch(() => route.params.id, () => {
-  if (route.params.id) loadCoreData()
+watch(() => route.params.id, async () => {
+  if (route.params.id) {
+    await loadCoreData()
+    if (activeTab.value === 'forecast') loadForecast()
+    if (activeTab.value === 'alternatives') loadAlternatives()
+  }
 })
 
 onMounted(() => {

@@ -28,10 +28,8 @@ from app.services.wb_internal import (
 
 logger = logging.getLogger(__name__)
 
-# Слой кэширования найденных корзин Wildberries (vol -> basket_str) для картинок и характеристик
 _WB_VOL_BASKET_CACHE: dict[int, str] = {}
 
-# Ограничитель параллельных задач скрапера (worker semaphore) на уровне процесса
 _SCRAPER_WORKER_SEMAPHORE = asyncio.Semaphore(3)
 
 BROWSER_PROFILES = [
@@ -216,7 +214,6 @@ def parse_marketplace_input(
             art = wb_match.group(1) or wb_match.group(2)
             return "wb", art, f"https://www.wildberries.by/catalog/{art}/detail.aspx"
 
-        # Если пользователь вставил просто артикул в поле ссылки
         digits_only = re.sub(r"\D", "", clean_url)
         if len(digits_only) >= 5 and clean_url.strip().isdigit():
             return "wb", digits_only, f"https://www.wildberries.by/catalog/{digits_only}/detail.aspx"
@@ -315,7 +312,7 @@ def _guess_wb_basket(vol: int) -> int:
         return 39
     if vol <= 9605:
         return 40
-    return min(65, 41 + (vol - 9606) // 768)
+    return min(80, 41 + (vol - 9606) // 768)
 
 
 def _estimate_category_price_rub(
@@ -437,7 +434,7 @@ class AntiBotMarketplaceScraper:
                 pass
 
         guessed = _guess_wb_basket(vol)
-        max_basket = 65
+        max_basket = 80
         order = [guessed]
         for delta in range(1, max_basket):
             for cand in (guessed - delta, guessed + delta):
@@ -556,8 +553,6 @@ class AntiBotMarketplaceScraper:
         part = nm // 1000
 
         async with httpx.AsyncClient(follow_redirects=True, timeout=12.0) as client:
-            # 1. ОСНОВНОЙ КАНАЛ: Внутренний API Wildberries (__internal/u-card/cards/v4/detail) с антибот-токеном x_wbaas_token
-            # Запрашиваем одновременно цены в RUB, BYN, USD, KZT для точного совпадения цен во всех валютах маркетплейса
             v4_status = 0
             v4_parsed = None
             v4_ua = headers["User-Agent"]
@@ -608,7 +603,6 @@ class AntiBotMarketplaceScraper:
             except Exception as exc:
                 logger.warning(f"WB internal v4 API warning for {article} (dest={geo_zone.wb_dest}): {exc}")
 
-            # 2. ОБОГАЩАЮЩИЙ КАНАЛ: CDN-баскет для картинки, описания, опций и исторического архива price-history.json
             basket_str, card_json = await cls._locate_wb_basket_card(client, nm, headers)
             elapsed_ms = int((time.perf_counter() - start_ts) * 1000)
 
@@ -629,7 +623,6 @@ class AntiBotMarketplaceScraper:
                     is_antibot_block=v4_status in (401, 403, 498),
                 )
 
-            # Приоритет отдаем данным из живого внутреннего API v4/detail
             title = (
                 (v4_parsed.title if v4_parsed else None)
                 or (card_json.get("imt_name") if card_json else None)
@@ -653,7 +646,6 @@ class AntiBotMarketplaceScraper:
             effective_basket = basket_str or _WB_VOL_BASKET_CACHE.get(vol) or f"{_guess_wb_basket(vol):02d}"
             image_url = f"https://basket-{effective_basket}.wbbasket.ru/vol{vol}/part{part}/{nm}/images/big/1.webp"
 
-            # 3. Запрашиваем историю цен из архива price-history.json (если доступен на баскете)
             real_history: list[dict[str, Any]] = []
 
             async def _try_fetch_wb_ph(target_nm: int, target_b_str: Optional[str] = None) -> list[dict[str, Any]]:
@@ -684,7 +676,6 @@ class AntiBotMarketplaceScraper:
             except Exception as exc:
                 logger.debug(f"WB price-history.json fetch info for {article}: {exc}")
 
-            # 4. Определяем точную текущую цену и старую цену (с приоритетом живого ответа v4/detail для выбранного ПВЗ)
             current_price: Optional[Decimal] = None
             original_price: Optional[Decimal] = None
             in_stock: bool = True
@@ -709,7 +700,6 @@ class AntiBotMarketplaceScraper:
                     current_price = _estimate_category_price_rub(subj_name, nm, title=title, brand=brand)
                 original_price = Decimal(str(round(float(current_price) * 1.18, 2)))
 
-            # 5. Рейтинг и количество отзывов: берем напрямую из v4/detail, а при необходимости дополняем из feedbacks1/2.wb.ru
             rating = v4_parsed.rating if v4_parsed else Decimal("0.00")
             reviews_count = v4_parsed.reviews_count if v4_parsed else 0
 
@@ -1067,7 +1057,6 @@ class AntiBotMarketplaceScraper:
                 elif low_key.startswith("webprice"):
                     if w_data.get("isAvailable") is False:
                         result["in_stock"] = False
-                    # Приоритет: цена с Ozon Картой / обычная цена карточки
                     for price_field in ("cardPrice", "price"):
                         p_val, p_curr = cls._parse_ozon_price_text(
                             w_data.get(price_field),
@@ -1234,7 +1223,6 @@ class AntiBotMarketplaceScraper:
             snippet_price: Optional[Decimal] = None
             snippet_currency: str = "RUB"
 
-            # Если прямой API Ozon не отдал картинку или цену/название — добираем строго по артикулу через мета-поиск
             need_meta = (not image_url) or (not resolved_title) or (not (api_parsed and api_parsed.get("price")))
             if need_meta:
                 meta_img, index_title, meta_url, meta_price, meta_curr = await cls._fetch_ozon_product_meta(
@@ -1276,12 +1264,6 @@ class AntiBotMarketplaceScraper:
             if not image_url:
                 image_url = f"https://placehold.co/300x360/005bff/ffffff?text=OZON+{article}"
 
-            # Выбор цены по строгому приоритету источников:
-            # 1) Прямой ответ API Ozon (webPrice / JSON-LD)
-            # 2) Явно указанная пользователем цена с карточки (hint_price)
-            # 3) Проверенная цена из поискового сниппета именно этого артикула (с конвертацией валюты)
-            # 4) Релевантный рыночный бенчмарк (только при строгом совпадении ключевых слов)
-            # 5) Категорийная оценка как крайний резерв
             price_source = "category_fallback"
             native_currency: Optional[str] = None
             native_price: Optional[Decimal] = None
@@ -1323,7 +1305,6 @@ class AntiBotMarketplaceScraper:
                     base_price = _estimate_category_price_rub(resolved_title, int(article), title=resolved_title)
                     orig_price = Decimal(str(round(float(base_price) * 1.16, -1)))
 
-            # Всегда строим currency_prices строго из итоговой base_price / orig_price
             cur_map = await cls._build_currency_prices_map(
                 base_rub=base_price,
                 orig_rub=orig_price,
@@ -1410,7 +1391,6 @@ class AntiBotMarketplaceScraper:
         snippet_price: Optional[Decimal] = None
         snippet_currency: str = "RUB"
 
-        # Шаг 1: Резолвим канонический URL, точный заголовок и цену сниппета по артикулу через Yahoo Search
         try:
             y_resp = await client.get(
                 "https://search.yahoo.com/search",
@@ -1449,7 +1429,6 @@ class AntiBotMarketplaceScraper:
                     if len(raw_t) > 4:
                         resolved_title = raw_t
 
-                    # Ограничиваем сниппет текущим блоком результата (до следующей карточки выдачи)
                     raw_tail = y_resp.text[m.end() : m.end() + 700]
                     next_res_idx = raw_tail.find("</li>")
                     if next_res_idx > 0:
@@ -1465,7 +1444,6 @@ class AntiBotMarketplaceScraper:
                     ):
                         ctx_before = snippet_chunk[max(0, pm.start() - 30) : pm.start()].lower()
                         ctx_after = snippet_chunk[pm.end() : pm.end() + 25].lower()
-                        # Отсекаем суммы доставки, рассрочки, кешбэка и скидок
                         noise_words = (
                             "доставк",
                             "рассрочк",
@@ -1505,7 +1483,6 @@ class AntiBotMarketplaceScraper:
         except Exception as exc:
             logger.debug(f"Yahoo Ozon meta lookup warning for {article}: {exc}")
 
-        # Шаг 2: Ищем фото строго на CDN Ozon для данного артикула
         queries: list[str] = []
         if resolved_slug:
             queries.append(f"{resolved_slug} {article} ozon")
@@ -1536,11 +1513,9 @@ class AntiBotMarketplaceScraper:
                         if not cls._is_valid_ozon_product_image(murl):
                             continue
                         purl_art = cls._extract_ozon_url_article(purl)
-                        # Если ссылка ведет на карточку ДРУГОГО артикула Ozon — строго отбрасываем
                         if purl_art and purl_art != article:
                             continue
                         norm_murl = cls._normalize_ozon_image_url(murl)
-                        # СТРОГАЯ ПРОВЕРКА АРТИКУЛА: точное совпадение по границам цифр
                         if (
                             purl_art == article
                             or cls._matches_exact_article(purl, article)

@@ -19,7 +19,6 @@ class WBParser:
         if not isinstance(payload, dict):
             return None
 
-        # В v4/detail список карточек может лежать либо в корне products, либо внутри data.products
         products = payload.get("products")
         if not products and isinstance(payload.get("data"), dict):
             products = payload["data"].get("products")
@@ -85,7 +84,6 @@ class WBParser:
                 basic_kop = int(pr.get("basic") or 0)
                 log_kop = int(pr.get("logistics") or 0)
                 wal_kop = int(pr.get("wallet") or 0)
-                # Приоритет отдаем размеру, который реально есть на складах
                 if best_product_kop is None or (sz_qty > 0 and prod_kop > 0):
                     best_product_kop = prod_kop
                     best_basic_kop = basic_kop if basic_kop > 0 else None
@@ -99,7 +97,6 @@ class WBParser:
 
         in_stock = total_qty > 0 and (best_product_kop is not None and best_product_kop > 0)
 
-        # Конечная цена покупателя на выбранном ПВЗ в карточке WB складывается из price.product + price.logistics (в копейках)
         if best_product_kop and best_product_kop > 0:
             final_kop = best_product_kop + best_logistics_kop
             current_price = Decimal(str(round(final_kop / 100.0, 2)))

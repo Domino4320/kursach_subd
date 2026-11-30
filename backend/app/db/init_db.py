@@ -42,7 +42,6 @@ async def init_database_and_seed() -> None:
 
 
 async def _ensure_reference_data_and_accounts(db: AsyncSession) -> None:
-    # 1. Справочник ролей через ORM
     roles_spec = [
         ("guest", "Гость", 0, False, False, False, False, 0.00),
         ("free", "Базовый (Free)", 5, False, False, False, False, 0.00),
@@ -68,10 +67,8 @@ async def _ensure_reference_data_and_accounts(db: AsyncSession) -> None:
             await db.flush()
         roles_by_code[code] = role
 
-    # 2. Справочник маркетплейсов через ORM
     mp_spec = [
         ("wb", "Wildberries", "https://www.wildberries.ru", 30, 35),
-        ("ozon", "Ozon", "https://www.ozon.ru", 45, 25),
     ]
     for code, name, url, interval, rate in mp_spec:
         res = await db.execute(select(Marketplace).where(Marketplace.code == code))
@@ -88,7 +85,6 @@ async def _ensure_reference_data_and_accounts(db: AsyncSession) -> None:
             db.add(mp)
             await db.flush()
 
-    # 3. Базовые учетные записи (Администратор, PRO и Free) без мок-товаров
     now = datetime.now(timezone.utc)
     default_users = [
         ("admin@pulseprice.ru", "Алексей Громов", "Admin123!", "admin"),

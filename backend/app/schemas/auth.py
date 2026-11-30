@@ -63,6 +63,7 @@ class UserProfileOut(BaseModel):
     telegram_chat_id: Optional[str] = None
     webhook_url: Optional[str] = None
     subscription_status: Optional[str] = None
+    subscription_auto_renew: bool = True
     subscription_started_at: Optional[datetime] = None
     subscription_expires_at: Optional[datetime] = None
     pvz_settings: dict[str, Any] = Field(default_factory=dict)
@@ -137,4 +138,3 @@ class PvzMarketplaceSetting(BaseModel):
 
 class UpdatePvzSettingsRequest(BaseModel):
     wb: Optional[PvzMarketplaceSetting] = None
-    ozon: Optional[PvzMarketplaceSetting] = None

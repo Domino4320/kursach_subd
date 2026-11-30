@@ -14,7 +14,7 @@ from app.services.wb_internal.dto import WBContextSession
 logger = logging.getLogger(__name__)
 
 REDIS_WB_SESSION_KEY = "wb:internal_api:context_session:v1"
-REDIS_WB_SESSION_TTL_SEC = 1800  # 30 минут
+REDIS_WB_SESSION_TTL_SEC = 1800
 
 
 class WBTokenCollector:
@@ -33,13 +33,10 @@ class WBTokenCollector:
         base_data_dir: str | Path = "/tmp/pulseprice_wb_profiles",
         headless: Optional[bool] = None,
     ) -> None:
-        # Жесткое ограничение числа браузерных контекстов и параллельных воркеров
         self.contexts_count: int = max(1, min(contexts_count, 3))
         self.max_concurrent_workers: int = max(1, min(max_concurrent_workers, 5))
         self.cookie_page_url: str = cookie_page_url
         self.base_data_dir: Path = Path(base_data_dir)
-        # Если в окружении есть DISPLAY (или запущен Xvfb), запускаем headless=False,
-        # так как антибот WB (__wbaas) выдает валидный токен только в полноценном режиме
         if headless is None:
             self.headless: bool = not bool(os.environ.get("DISPLAY"))
         else:
@@ -50,6 +47,7 @@ class WBTokenCollector:
         self.playwright: Playwright | None = None
         self._contexts: list[WBContext] = []
         self._lock: asyncio.Lock = asyncio.Lock()
+        self._refresh_lock: asyncio.Lock = asyncio.Lock()
         self._is_initialized: bool = False
         self._cached_session: Optional[WBContextSession] = None
 
@@ -181,22 +179,34 @@ class WBTokenCollector:
             await self.context_pool.put(wb_context)
 
     async def refresh_session_data(
-        self, cookie_name: str = "x_wbaas_token"
+        self,
+        cookie_name: str = "x_wbaas_token",
+        failed_token: str | None = None,
     ) -> WBContextSession:
         """
         Принудительно обновляет антибот-токен через свободный браузерный контекст
-        и синхронизирует его в кэше.
+        и синхронизирует его в кэше. Использует single-flight блокировку, чтобы
+        параллельные запросы не перезапускали браузер повторно после свежего обновления.
         """
-        if not self._is_initialized:
-            await self.fill_context_pool()
+        async with self._refresh_lock:
+            if (
+                failed_token
+                and self._cached_session
+                and self._cached_session.token
+                and self._cached_session.token != failed_token
+            ):
+                return self._cached_session
 
-        wb_context = await self.context_pool.get()
-        try:
-            session = await wb_context.refresh_session_data(cookie_name=cookie_name)
-            await self._save_session_to_redis(session)
-            return session
-        finally:
-            await self.context_pool.put(wb_context)
+            if not self._is_initialized:
+                await self.fill_context_pool()
+
+            wb_context = await self.context_pool.get()
+            try:
+                session = await wb_context.refresh_session_data(cookie_name=cookie_name)
+                await self._save_session_to_redis(session)
+                return session
+            finally:
+                await self.context_pool.put(wb_context)
 
     async def get_token(self, cookie_name: str = "x_wbaas_token") -> str | None:
         session = await self.get_session_data(cookie_name=cookie_name)

@@ -1,6 +1,5 @@
 <template>
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-    <!-- Заголовок -->
     <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
       <div>
         <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
@@ -20,7 +19,6 @@
       </div>
     </div>
 
-    <!-- Уведомления -->
     <div v-if="msg" class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-sm flex items-center justify-between">
       <span>{{ msg }}</span>
       <button @click="msg = ''" class="text-xs underline ml-4">Закрыть</button>
@@ -30,7 +28,6 @@
       <button @click="err = ''" class="text-xs underline ml-4">Закрыть</button>
     </div>
 
-    <!-- Сводные метрики -->
     <div v-if="finance" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
       <div class="saas-card p-5">
         <div class="text-xs font-medium text-slate-500 dark:text-slate-400">Общая выручка</div>
@@ -73,7 +70,6 @@
       </div>
     </div>
 
-    <!-- Вкладки администрирования -->
     <div class="border-b border-slate-200 dark:border-slate-800 flex flex-wrap gap-2">
       <button
         v-for="tab in tabs"
@@ -88,7 +84,6 @@
       </button>
     </div>
 
-    <!-- Вкладка 1: Пользователи -->
     <div v-if="activeTab === 'users'" class="saas-card overflow-hidden">
       <div class="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <h2 class="text-base font-semibold text-slate-900 dark:text-white">Управление пользователями</h2>
@@ -157,9 +152,11 @@
       </div>
     </div>
 
-    <!-- Вкладка 2: Мониторинг парсеров и маркетплейсов -->
     <div v-if="activeTab === 'scrapers'" class="space-y-6">
-      <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+      <div
+        class="grid gap-6"
+        :class="health.marketplaces_health?.length > 1 ? 'grid-cols-1 md:grid-cols-2' : 'grid-cols-1'"
+      >
         <div v-for="m in health.marketplaces_health" :key="m.marketplace_id" class="saas-card p-6 space-y-4">
           <div class="flex items-center justify-between">
             <div>
@@ -189,7 +186,6 @@
         </div>
       </div>
 
-      <!-- Последние задачи парсинга -->
       <div class="saas-card overflow-hidden">
         <div class="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800">
           <h3 class="text-base font-semibold text-slate-900 dark:text-white">Журнал фоновых обновлений цен</h3>
@@ -230,7 +226,6 @@
       </div>
     </div>
 
-    <!-- Вкладка 3: Каталог и принудительное обновление -->
     <div v-if="activeTab === 'catalog'" class="saas-card p-6 space-y-6">
       <div>
         <h3 class="text-base font-semibold text-slate-900 dark:text-white">Ручной запуск обновления товара</h3>
@@ -278,7 +273,6 @@
       </div>
     </div>
 
-    <!-- Вкладка 4: Журнал событий (Аудит) -->
     <div v-if="activeTab === 'audit'" class="saas-card overflow-hidden">
       <div class="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800">
         <h3 class="text-base font-semibold text-slate-900 dark:text-white">Журнал событий системы</h3>
@@ -304,6 +298,58 @@
             </tr>
           </tbody>
         </table>
+      </div>
+    </div>
+    <div
+      v-if="adminModal.open"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-sm p-4"
+      @click.self="closeAdminModal"
+    >
+      <div class="saas-card w-full max-w-md p-6 space-y-4">
+        <div>
+          <h3 class="text-base font-bold text-slate-900 dark:text-white">{{ adminModal.title }}</h3>
+          <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">{{ adminModal.subtitle }}</p>
+        </div>
+
+        <div v-if="adminModal.mode === 'subscription' && adminModal.planCode === 'premium'">
+          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            Срок действия подписки (дней)
+          </label>
+          <input
+            v-model.number="adminModal.durationDays"
+            type="number"
+            min="1"
+            max="3650"
+            class="input-field text-sm"
+          />
+        </div>
+
+        <div>
+          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
+            {{ adminModal.mode === 'block' ? 'Причина блокировки' : 'Комментарий / причина изменения тарифа' }}
+          </label>
+          <textarea
+            v-model.trim="adminModal.reason"
+            rows="3"
+            maxlength="500"
+            :placeholder="adminModal.placeholder"
+            class="input-field text-sm resize-none"
+          />
+        </div>
+
+        <div class="flex justify-end gap-2 pt-1">
+          <button type="button" @click="closeAdminModal" class="btn-secondary !text-xs">
+            Отмена
+          </button>
+          <button
+            type="button"
+            @click="confirmAdminModal"
+            :disabled="adminModal.submitting"
+            :class="adminModal.mode === 'block' ? 'btn-danger !text-xs' : 'btn-primary !text-xs'"
+          >
+            {{ adminModal.submitting ? 'Сохранение...' : 'Подтвердить' }}
+          </button>
+        </div>
       </div>
     </div>
   </div>
@@ -376,12 +422,68 @@ async function loadAll() {
   }
 }
 
-async function toggleUserBlock(u) {
+const adminModal = ref({
+  open: false,
+  mode: 'subscription',
+  user: null,
+  planCode: 'premium',
+  durationDays: 30,
+  reason: '',
+  title: '',
+  subtitle: '',
+  placeholder: '',
+  submitting: false,
+})
+
+function closeAdminModal() {
+  adminModal.value.open = false
+  adminModal.value.user = null
+  loadAll()
+}
+
+function toggleUserBlock(u) {
+  if (u.is_blocked) {
+    submitUserBlock(u, 'unblock', 'Разблокировка администратором')
+    return
+  }
+  adminModal.value = {
+    open: true,
+    mode: 'block',
+    user: u,
+    planCode: '',
+    durationDays: 30,
+    reason: '',
+    title: 'Блокировка пользователя',
+    subtitle: `Пользователь: ${u.email}`,
+    placeholder: 'Укажите причину блокировки (будет записана в users.block_reason и аудит)...',
+    submitting: false,
+  }
+}
+
+function changeUserRole(u, planCode) {
+  if (planCode === u.role_code) return
+  const isGrant = planCode === 'premium'
+  adminModal.value = {
+    open: true,
+    mode: 'subscription',
+    user: u,
+    planCode,
+    durationDays: 30,
+    reason: '',
+    title: isGrant ? 'Выдача PRO-подписки' : 'Отзыв PRO-подписки (перевод на Free)',
+    subtitle: `Пользователь: ${u.email}`,
+    placeholder: isGrant
+      ? 'Например: Выдано в качестве бонуса / тестирования...'
+      : 'Например: Возврат средств / завершение тестового периода...',
+    submitting: false,
+  }
+}
+
+async function submitUserBlock(u, action, reason) {
   try {
-    const action = u.is_blocked ? 'unblock' : 'block'
     await api.post(`/admin/users/${u.id}/status`, {
       action,
-      reason: 'Решение администратора',
+      reason: reason || 'Решение администратора',
     })
     await loadAll()
     msg.value = `Статус пользователя ${u.email} обновлен`
@@ -390,17 +492,29 @@ async function toggleUserBlock(u) {
   }
 }
 
-async function changeUserRole(u, planCode) {
+async function confirmAdminModal() {
+  const m = adminModal.value
+  if (!m.user) return
+  m.submitting = true
+  err.value = ''
   try {
-    await api.post(`/admin/users/${u.id}/subscription`, {
-      plan_code: planCode,
-      duration_days: 30,
-      reason: 'Изменение тарифа через панель администратора',
-    })
-    await loadAll()
-    msg.value = `Тариф пользователя ${u.email} изменен`
+    if (m.mode === 'block') {
+      await submitUserBlock(m.user, 'block', m.reason || 'Решение администратора')
+    } else {
+      await api.post(`/admin/users/${m.user.id}/subscription`, {
+        plan_code: m.planCode,
+        duration_days: m.planCode === 'premium' ? Math.max(1, Number(m.durationDays) || 30) : 0,
+        reason: m.reason || 'Изменение тарифа через панель администратора',
+      })
+      await loadAll()
+      msg.value = `Тариф пользователя ${m.user.email} изменен`
+    }
+    m.open = false
+    m.user = null
   } catch (e) {
-    err.value = e.response?.data?.detail || 'Не удалось изменить тариф пользователя'
+    err.value = e.response?.data?.detail || 'Не удалось выполнить действие'
+  } finally {
+    m.submitting = false
   }
 }
 

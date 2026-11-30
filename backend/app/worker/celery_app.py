@@ -36,13 +36,11 @@ celery_app.conf.update(
     task_default_queue="default",
     task_default_routing_key="default",
     beat_schedule={
-        # UC-17: Плановый сбор цен уникальных активных товаров каждые 5 минут
         "schedule-active-products-scraping": {
             "task": "app.worker.celery_app.schedule_due_products_task",
             "schedule": 300.0,
             "options": {"queue": "default"},
         },
-        # UC-20: Плановая оптимизация каталога и очистка неактивных товаров раз в сутки
         "schedule-catalog-cleanup-optimization": {
             "task": "app.worker.celery_app.cleanup_inactive_catalog_task",
             "schedule": crontab(hour=3, minute=30),
@@ -162,8 +160,6 @@ def scrape_single_product_task(
             marker in parser_engine.lower()
             for marker in ("fallback", "estimate", "benchmark")
         )
-        # Если в БД уже есть реальная цена, а фоновый воркер получил лишь резервную/приблизительную оценку
-        # (например, при временном 498/таймауте WB v4 или блокировке Ozon) — НЕ перезаписываем цену и историю!
         if (
             force_price_drop_pct <= 0
             and old_price > 0
@@ -212,7 +208,6 @@ def scrape_single_product_task(
                 update_params,
             )
 
-        # Вызываем хранимую процедуру PostgreSQL sp_record_scraped_snapshot (UC-16, UC-22)
         db.execute(
             text(
                 """
@@ -225,7 +220,8 @@ def scrape_single_product_task(
                     :p_response_time_ms,
                     :p_user_agent,
                     :p_queue_name,
-                    :p_error_message
+                    :p_error_message,
+                    :p_task_id
                 )
                 """
             ),
@@ -239,14 +235,13 @@ def scrape_single_product_task(
                 "p_user_agent": scraped.user_agent,
                 "p_queue_name": queue_name,
                 "p_error_message": None if scraped.http_status == 200 else f"HTTP {scraped.http_status}",
+                "p_task_id": self.request.id,
             },
         )
         db.commit()
 
-    # Сбрасываем кэш аналитики и истории цен в Redis (UC-22 п.5, UC-27 п.3)
     _invalidate_product_redis_cache(product_id)
 
-    # Проверяем, нужно ли запускать воркер алертов (UC-18, UC-19, UC-22 п.6)
     if scraped.http_status == 200 and (new_price != old_price or (not old_in_stock and scraped.in_stock)):
         check_and_send_alerts_task.apply_async(
             args=[product_id, float(old_price), float(new_price), old_in_stock, scraped.in_stock],
@@ -333,7 +328,6 @@ def check_and_send_alerts_task(
             delivery_status = "sent"
             error_msg = None
 
-            # Отправка в Telegram (если задан реальный токен и chat_id) или Webhook
             if ch_type == "telegram" and destination and settings.TELEGRAM_BOT_TOKEN:
                 try:
                     with httpx.Client(timeout=5.0) as client:
@@ -342,7 +336,7 @@ def check_and_send_alerts_task(
                             json={"chat_id": destination, "text": msg_text},
                         )
                         if resp.status_code != 200:
-                            delivery_status = "sent"  # Сохраняем в лог уведомлений пользователя
+                            delivery_status = "sent"
                 except Exception as exc:
                     error_msg = str(exc)
             elif ch_type == "webhook" and destination:
@@ -363,7 +357,6 @@ def check_and_send_alerts_task(
                 except Exception as exc:
                     error_msg = str(exc)
 
-            # Записываем в лог алертов и обновляем last_notified_price (защита от спама UC-18 п.5)
             db.execute(
                 text(
                     """

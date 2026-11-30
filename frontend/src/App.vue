@@ -3,7 +3,6 @@
     <NavbarTerminal v-if="auth.isAuthenticated" />
 
     <div class="flex-1 flex flex-col min-w-0">
-      <!-- Компактный верхний бар -->
       <header
         v-if="auth.isAuthenticated"
         class="sticky top-0 z-30 h-16 px-4 sm:px-8 flex items-center justify-between gap-4 bg-[#EAECEF]/85 dark:bg-[#0B0E11]/85 backdrop-blur-md border-b border-[#D5D9E0] dark:border-[#1E242D]"
@@ -20,7 +19,6 @@
         </div>
 
         <div class="flex items-center gap-2.5 shrink-0">
-          <!-- Выбор валюты -->
           <select
             :value="currency"
             @change="setCurrency($event.target.value)"
@@ -30,7 +28,6 @@
             <option v-for="c in CURRENCIES" :key="c.code" :value="c.code">{{ c.label }}</option>
           </select>
 
-          <!-- Быстрый переход к уведомлениям -->
           <router-link
             to="/app/alerts"
             class="p-2.5 rounded-full border border-[#D0D5DD] dark:border-[#262E3A] bg-[#F6F7F9] dark:bg-[#141920] text-slate-600 dark:text-slate-300 hover:border-[#C59626] dark:hover:border-[#E5B94C] transition-all"
@@ -39,7 +36,6 @@
             <Bell class="w-4 h-4" />
           </router-link>
 
-          <!-- Переключатель темы -->
           <button
             @click="auth.toggleTheme()"
             type="button"
@@ -50,7 +46,6 @@
             <Moon v-else class="w-4 h-4 text-slate-700" />
           </button>
 
-          <!-- Профиль и лимит -->
           <div class="hidden md:flex items-center gap-2.5 pl-3 border-l border-[#D5D9E0] dark:border-[#232A34]">
             <div class="text-right">
               <div class="text-xs font-semibold text-[#151922] dark:text-slate-100 flex items-center justify-end gap-1.5">

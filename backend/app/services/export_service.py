@@ -102,7 +102,6 @@ class AnalyticsExportGenerator:
                     "Да" if pt.get("in_stock") else "Нет",
                 ]
             )
-        # Добавляем UTF-8 BOM, чтобы Excel на Windows/macOS открывал кириллицу без искажений
         return "\ufeff".encode("utf-8") + buf.getvalue().encode("utf-8")
 
     @staticmethod
@@ -153,7 +152,6 @@ class AnalyticsExportGenerator:
         else:
             font_family = "Helvetica"
 
-        # Шапка отчета (графит + золото)
         pdf.set_fill_color(20, 25, 32)
         pdf.rect(0, 0, 210, 32, style="F")
         pdf.set_fill_color(229, 185, 76)
@@ -169,7 +167,6 @@ class AnalyticsExportGenerator:
         pdf.set_text_color(220, 224, 230)
         pdf.cell(0, 6, f"Аналитический отчет по товару  •  Сформирован: {datetime.now().strftime('%d.%m.%Y %H:%M')}", ln=True)
 
-        # Информация о товаре
         pdf.set_y(42)
         pdf.set_text_color(21, 25, 34)
         pdf.set_font(font_family, "B", 13)
@@ -185,7 +182,6 @@ class AnalyticsExportGenerator:
         pdf.cell(0, 5.5, f"Период анализа: {analytics.get('period_days')} дн.   |   Точек данных: {analytics.get('data_points_count')}   |   Валюта: {cur}", ln=True)
         pdf.ln(5)
 
-        # Сводная таблица показателей
         pdf.set_font(font_family, "B", 11)
         pdf.set_text_color(21, 25, 34)
         pdf.cell(0, 7, f"Сводные ценовые показатели ({cur})", ln=True)
@@ -214,7 +210,6 @@ class AnalyticsExportGenerator:
 
         pdf.ln(7)
 
-        # Таблица истории цен
         pdf.set_font(font_family, "B", 11)
         pdf.set_text_color(21, 25, 34)
         pdf.cell(0, 7, f"История изменения цены в {cur} (последние 25 записей)", ln=True)

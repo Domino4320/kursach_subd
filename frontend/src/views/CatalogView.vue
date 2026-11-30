@@ -128,7 +128,6 @@ const quickTrack = async (p) => {
   await auth.fetchMe()
 }
 
-
 onMounted(() => {
   fetchCatalog()
 })

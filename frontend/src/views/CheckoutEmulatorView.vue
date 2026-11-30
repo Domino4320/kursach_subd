@@ -1,7 +1,6 @@
 <template>
   <div class="min-h-[80vh] flex items-center justify-center px-4 py-12">
     <div class="w-full max-w-md saas-card p-6 sm:p-8 space-y-6">
-      <!-- Шапка платежного шлюза -->
       <div class="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-4">
         <div class="flex items-center gap-2.5">
           <div class="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-bold text-sm shadow-sm">
@@ -18,7 +17,6 @@
         </div>
       </div>
 
-      <!-- Детали заказа -->
       <div class="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200/60 dark:border-slate-800 space-y-1.5 text-xs">
         <div class="flex justify-between">
           <span class="text-slate-500 dark:text-slate-400">Назначение:</span>
@@ -30,7 +28,6 @@
         </div>
       </div>
 
-      <!-- Сообщение о результате -->
       <div v-if="resultMsg" class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-sm text-center space-y-3">
         <div class="font-semibold">{{ resultMsg }}</div>
         <router-link to="/app/billing" class="btn-primary inline-flex text-xs py-2 px-4">
@@ -42,7 +39,6 @@
         {{ errorMsg }}
       </div>
 
-      <!-- Форма банковской карты -->
       <form v-if="!resultMsg" @submit.prevent="submitPayment('succeeded')" class="space-y-4">
         <div>
           <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Номер карты</label>

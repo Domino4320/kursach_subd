@@ -73,6 +73,7 @@ async def build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
         elif ch.channel_type == "webhook" and ch.is_enabled:
             webhook_url = ch.destination
 
+    now_utc = datetime.now(timezone.utc)
     sub_res = await db.execute(
         select(Subscription)
         .where(
@@ -83,6 +84,16 @@ async def build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
         .limit(1)
     )
     active_sub = sub_res.scalar_one_or_none()
+
+    if active_sub and active_sub.expires_at <= now_utc:
+        active_sub.status = "expired"
+        if user.role.code == "premium":
+            free_role = (await db.execute(select(Role).where(Role.code == "free"))).scalar_one_or_none()
+            if free_role:
+                user.role_id = free_role.id
+        await db.commit()
+        await db.refresh(user)
+        active_sub = None
 
     return UserProfileOut(
         id=user.id,
@@ -107,6 +118,7 @@ async def build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
         telegram_chat_id=tg_chat,
         webhook_url=webhook_url,
         subscription_status=active_sub.status if active_sub else None,
+        subscription_auto_renew=bool(active_sub.auto_renew) if active_sub else False,
         subscription_started_at=active_sub.started_at if active_sub else None,
         subscription_expires_at=active_sub.expires_at if active_sub else None,
         pvz_settings=user.pvz_settings or {},
@@ -470,7 +482,6 @@ async def confirm_telegram_binding(
     await redis.delete(redis_key)
     clean_chat_id = payload.telegram_chat_id.strip()
 
-    # Перепривязка: если этот chat_id был ранее привязан к другому аккаунту, отвязываем его от старого
     await db.execute(
         delete(UserNotificationChannel).where(
             UserNotificationChannel.channel_type == "telegram",
@@ -609,20 +620,14 @@ async def update_user_pvz_settings(
     db: AsyncSession = Depends(get_db),
 ) -> UserProfileOut:
     """
-    Сохраняет отдельные настройки региона и ПВЗ пользователя для Wildberries и Ozon.
+    Сохраняет настройки региона и ПВЗ пользователя для Wildberries.
     """
-    current_settings = dict(current_user.pvz_settings or {})
+    current_settings = {"wb": dict((current_user.pvz_settings or {}).get("wb") or {})}
     if payload.wb is not None:
         current_settings["wb"] = {
             "region_code": payload.wb.region_code,
             "custom_dest": payload.wb.custom_dest,
             "pvz_address": (payload.wb.pvz_address or "").strip(),
-        }
-    if payload.ozon is not None:
-        current_settings["ozon"] = {
-            "region_code": payload.ozon.region_code,
-            "custom_dest": payload.ozon.custom_dest,
-            "pvz_address": (payload.ozon.pvz_address or "").strip(),
         }
     current_user.pvz_settings = current_settings
     current_user.updated_at = datetime.now(timezone.utc)

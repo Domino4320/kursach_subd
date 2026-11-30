@@ -91,7 +91,9 @@ class WBHttpFetcher:
             async with self.token_collector.worker_semaphore:
                 response = await self._send_request(target_url)
                 if response.status_code in self.RETRY_STATUS_CODES:
-                    new_session = await self.token_collector.refresh_session_data()
+                    new_session = await self.token_collector.refresh_session_data(
+                        failed_token=self.token,
+                    )
                     self.sync_with_session(new_session)
                     response = await self._send_request(target_url)
         else:

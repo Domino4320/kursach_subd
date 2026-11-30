@@ -5,9 +5,9 @@ from pydantic import BaseModel, Field
 
 
 class TrackProductRequest(BaseModel):
-    url: Optional[str] = Field(default=None, description="Прямая ссылка на товар Wildberries или Ozon")
-    marketplace_code: Optional[str] = Field(default=None, description="'wb' или 'ozon', если не передан url")
-    article: Optional[str] = Field(default=None, description="Артикул товара, если не передан url")
+    url: Optional[str] = Field(default=None, description="Прямая ссылка на товар Wildberries")
+    marketplace_code: Optional[str] = Field(default="wb", description="Код маркетплейса ('wb')")
+    article: Optional[str] = Field(default=None, description="Артикул товара Wildberries, если не передан url")
     region_code: Optional[str] = Field(
         default=None,
         description="Код гео-зоны / ПВЗ для точного расчета цены и логистики (например: by_minsk, ru_moscow)",
@@ -21,8 +21,9 @@ class TrackProductRequest(BaseModel):
         description="Точный адрес выбранного ПВЗ (например: Минск, улица Притыцкого 77)",
     )
     target_price: Optional[float] = Field(default=None, ge=0, description="Желаемая целевая цена для алерта")
-    initial_price: Optional[float] = Field(default=None, ge=1, description="Текущая цена с карточки Ozon (опционально)")
+    initial_price: Optional[float] = Field(default=None, ge=1, description="Начальная цена товара (опционально)")
     notify_on_restock: bool = True
+    notify_on_any_drop: bool = False
     custom_note: Optional[str] = Field(default=None, max_length=255)
 
 
@@ -35,6 +36,7 @@ class ChangeRegionRequest(BaseModel):
 class UpdateTrackingRequest(BaseModel):
     target_price: Optional[float] = Field(default=None, ge=0)
     notify_on_restock: Optional[bool] = None
+    notify_on_any_drop: Optional[bool] = None
     is_active: Optional[bool] = None
     custom_note: Optional[str] = Field(default=None, max_length=255)
     region_code: Optional[str] = Field(default=None, description="Новый код ПВЗ/города для пересчета цены")
@@ -67,6 +69,7 @@ class TrackedProductItemOut(BaseModel):
     product_status: str
     tracking_active: bool
     notify_on_restock: bool
+    notify_on_any_drop: bool = False
     custom_note: Optional[str] = None
     region_code: Optional[str] = "by_minsk"
     pvz_label: Optional[str] = None

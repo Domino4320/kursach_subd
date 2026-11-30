@@ -1,6 +1,5 @@
 <template>
   <div class="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-8">
-    <!-- Заголовок -->
     <div>
       <h1 class="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
         Настройки профиля и интеграций
@@ -10,7 +9,6 @@
       </p>
     </div>
 
-    <!-- Уведомления -->
     <div v-if="msg" class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-sm flex items-center justify-between">
       <span>{{ msg }}</span>
       <button @click="msg = ''" class="text-xs underline ml-4">Закрыть</button>
@@ -20,7 +18,6 @@
       <button @click="err = ''" class="text-xs underline ml-4">Закрыть</button>
     </div>
 
-    <!-- Карточка профиля -->
     <div class="saas-card p-6">
       <h2 class="text-lg font-semibold text-slate-900 dark:text-white mb-4">Личные данные</h2>
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -64,7 +61,6 @@
       </div>
     </div>
 
-    <!-- Настройки ПВЗ для Wildberries -->
     <div class="saas-card p-6 space-y-5">
       <div class="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -187,7 +183,6 @@
       </div>
     </div>
 
-    <!-- Подключение Telegram-бота -->
     <div class="saas-card p-6 space-y-6">
       <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div class="flex items-start gap-3.5">
@@ -227,7 +222,6 @@
         </div>
       </div>
 
-      <!-- Шаг 1: Генерация одноразового токена для бота -->
       <div class="grid grid-cols-1 md:grid-cols-2 gap-6 pt-2">
         <div class="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 space-y-4">
           <div class="text-sm font-semibold text-slate-900 dark:text-white">
@@ -282,7 +276,6 @@
           </div>
         </div>
 
-        <!-- Способ 2: Прямое указание Chat ID -->
         <div class="p-5 rounded-2xl bg-slate-50 dark:bg-slate-800/40 border border-slate-200/70 dark:border-slate-800 space-y-4">
           <div class="text-sm font-semibold text-slate-900 dark:text-white">
             Способ 2: Указать Chat ID напрямую
@@ -481,7 +474,6 @@ async function generateToken() {
   try {
     const { data } = await api.post('/auth/telegram/bind-token')
     tgTokenData.value = data
-    // Автоматически копируем команду в буфер обмена при получении
     await copyCommand(data.command_to_send)
   } catch (e) {
     err.value = e.response?.data?.detail || 'Не удалось создать код привязки'

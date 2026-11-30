@@ -1,7 +1,6 @@
 <template>
   <div class="min-h-[calc(100vh-5rem)] flex items-center justify-center px-4 py-12">
     <div class="w-full max-w-md saas-card p-8">
-      <!-- Шапка -->
       <div class="text-center mb-8">
         <div class="w-12 h-12 rounded-2xl bg-indigo-600 text-white font-bold text-lg flex items-center justify-center mx-auto mb-3 shadow-md shadow-indigo-500/20">
           PP
@@ -18,7 +17,6 @@
         </p>
       </div>
 
-      <!-- Переключатель Вход / Регистрация -->
       <div v-if="step === 'form'" class="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl mb-6 text-sm font-medium">
         <button
           type="button"
@@ -38,7 +36,6 @@
         </button>
       </div>
 
-      <!-- Сообщение об ошибке -->
       <div
         v-if="errorMsg"
         class="mb-5 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-300 text-xs leading-relaxed"
@@ -46,7 +43,6 @@
         {{ errorMsg }}
       </div>
 
-      <!-- ШАГ 1: Форма входа или регистрации -->
       <form v-if="step === 'form'" @submit.prevent="handleSubmit" class="space-y-4">
         <div v-if="mode === 'register'">
           <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Ваше имя</label>
@@ -81,7 +77,6 @@
           />
         </div>
 
-        <!-- Индикатор сложности пароля при регистрации -->
         <div v-if="mode === 'register'" class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-800 space-y-2.5">
           <div class="flex items-center justify-between text-xs">
             <span class="text-slate-500 dark:text-slate-400">Надежность пароля:</span>
@@ -122,7 +117,6 @@
         </button>
       </form>
 
-      <!-- ШАГ 2: Подтверждение почты по 6-значному коду -->
       <form v-else @submit.prevent="handleVerifyCode" class="space-y-4">
         <div
           v-if="emailSent"

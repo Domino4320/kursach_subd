@@ -1,6 +1,5 @@
 <template>
-  <div class="space-y-6 max-w-4xl">
-    <!-- Шапка справочника -->
+  <div class="space-y-6 max-w-4xl mx-auto w-full">
     <div class="saas-card p-6 sm:p-8 relative overflow-hidden">
       <div class="flex items-start gap-4">
         <div class="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#D4A73A] to-[#B0841D] dark:from-[#E5B94C] dark:to-[#C59626] text-white dark:text-[#0B0E11] flex items-center justify-center shrink-0 shadow-sm">
@@ -19,7 +18,6 @@
         </div>
       </div>
 
-      <!-- Навигация по разделам -->
       <div class="flex flex-wrap gap-2 mt-6 pt-5 border-t border-slate-200/80 dark:border-slate-800">
         <button
           v-for="sec in sections"
@@ -33,7 +31,6 @@
       </div>
     </div>
 
-    <!-- 1. Индекс выгоды аналогов -->
     <section id="benefit-index" class="saas-card p-6 sm:p-7 space-y-5 scroll-mt-6">
       <div class="flex items-start gap-3.5">
         <div class="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 text-emerald-600 dark:text-emerald-400 border border-emerald-200/70 dark:border-emerald-800/50 flex items-center justify-center shrink-0">
@@ -48,7 +45,6 @@
         </div>
       </div>
 
-      <!-- Визуальная шкала 0-100 -->
       <div class="space-y-2 pt-1">
         <div class="h-2.5 w-full rounded-full overflow-hidden flex bg-slate-100 dark:bg-slate-800">
           <div class="w-[40%] bg-rose-400/80 dark:bg-rose-500/70" title="0–39: Невыгодно"></div>
@@ -128,7 +124,6 @@
       </div>
     </section>
 
-    <!-- 2. Честность скидки и история цен -->
     <section id="price-stats" class="saas-card p-6 sm:p-7 space-y-4 scroll-mt-6">
       <div class="flex items-start gap-3.5">
         <div class="w-10 h-10 rounded-xl bg-amber-50 dark:bg-amber-950/50 text-[#B0841D] dark:text-[#E5B94C] border border-amber-200/70 dark:border-amber-800/50 flex items-center justify-center shrink-0">
@@ -179,7 +174,6 @@
       </div>
     </section>
 
-    <!-- 3. Прогноз на 7 дней -->
     <section id="forecast" class="saas-card p-6 sm:p-7 space-y-4 scroll-mt-6">
       <div class="flex items-start gap-3.5">
         <div class="w-10 h-10 rounded-xl bg-indigo-50 dark:bg-indigo-950/50 text-indigo-600 dark:text-indigo-400 border border-indigo-200/70 dark:border-indigo-800/50 flex items-center justify-center shrink-0">
@@ -215,7 +209,6 @@
       </div>
     </section>
 
-    <!-- 4. ИИ-анализ отзывов -->
     <section id="ai-reviews" class="saas-card p-6 sm:p-7 space-y-4 scroll-mt-6">
       <div class="flex items-start gap-3.5">
         <div class="w-10 h-10 rounded-xl bg-purple-50 dark:bg-purple-950/50 text-purple-600 dark:text-purple-400 border border-purple-200/70 dark:border-purple-800/50 flex items-center justify-center shrink-0">
@@ -260,7 +253,6 @@
       </div>
     </section>
 
-    <!-- 5. ПВЗ и валюты + 6. Уведомления (компактная двухколоночная сетка) -->
     <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
       <section id="pvz-currency" class="saas-card p-6 space-y-3 scroll-mt-6">
         <div class="flex items-center gap-3">

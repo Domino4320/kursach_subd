@@ -31,7 +31,6 @@ class Settings(BaseSettings):
     SCRAPER_FALLBACK_ON_BLOCK: bool = True
     SCRAPER_PROXY_URL: str = ""
 
-    # LLM Provider (No VPN required in RU/BY: gigachat, yandexgpt, openrouter, deepseek, mistral, or local_nlp)
     LLM_PROVIDER: str = "local_nlp"
     GIGACHAT_AUTH_KEY: str = ""
     YANDEX_API_KEY: str = ""
@@ -43,7 +42,6 @@ class Settings(BaseSettings):
     PAYMENT_WEBHOOK_SECRET: str = "whsec_pulseprice_emulator_hmac_secret_2026"
     FRONTEND_BASE_URL: str = "http://localhost:5173"
 
-    # SMTP Email Settings for real email verification
     SMTP_HOST: str = ""
     SMTP_PORT: int = 465
     SMTP_USER: str = ""

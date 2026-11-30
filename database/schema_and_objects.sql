@@ -1,22 +1,8 @@
--- =============================================================================
--- КУРСОВОЙ ПРОЕКТ ПО СУБД: АНАЛИТИЧЕСКАЯ СИСТЕМА ОТСЛЕЖИВАНИЯ ЦЕН МАРКЕТПЛЕЙСОВ
--- СУБД: PostgreSQL 16+
--- Содержит:
---   - 15 таблиц в 3НФ с ограничениями целостности и индексами
---   - 5 триггеров (BEFORE / AFTER) на PL/pgSQL
---   - 4 хранимые функции (статистика, поиск аналогов, регрессионный прогноз, алерты)
---   - 3 хранимые процедуры (очистка каталога, выдача подписки, запись скрапинга)
---   - 4 представления (VIEW) для аналитики, мониторинга и планировщика
--- =============================================================================
+
 
 SET client_encoding = 'UTF8';
 SET standard_conforming_strings = on;
 
--- -----------------------------------------------------------------------------
--- 1. ТАБЛИЦЫ (15 ТАБЛИЦ В 3-Й НОРМАЛЬНОЙ ФОРМЕ)
--- -----------------------------------------------------------------------------
-
--- 1.1. Справочник ролей и тарифных планов
 CREATE TABLE IF NOT EXISTS roles (
     id SERIAL PRIMARY KEY,
     code VARCHAR(32) NOT NULL UNIQUE CHECK (code IN ('guest', 'free', 'premium', 'admin')),
@@ -30,7 +16,6 @@ CREATE TABLE IF NOT EXISTS roles (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 1.2. Пользователи системы (UC-01, UC-02, UC-23)
 CREATE TABLE IF NOT EXISTS users (
     id BIGSERIAL PRIMARY KEY,
     email VARCHAR(255) NOT NULL UNIQUE,
@@ -51,7 +36,6 @@ CREATE INDEX IF NOT EXISTS idx_users_email ON users(email);
 CREATE INDEX IF NOT EXISTS idx_users_role_blocked ON users(role_id, is_blocked);
 CREATE INDEX IF NOT EXISTS idx_users_last_active ON users(last_active_at);
 
--- 1.3. Сессии пользователей и Refresh-токены (UC-02, UC-23)
 CREATE TABLE IF NOT EXISTS user_sessions (
     id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -65,12 +49,11 @@ CREATE TABLE IF NOT EXISTS user_sessions (
 
 CREATE INDEX IF NOT EXISTS idx_user_sessions_user_active ON user_sessions(user_id, is_revoked);
 
--- 1.4. Каналы уведомлений пользователя (Telegram / Webhook) (UC-03, UC-18, UC-19)
 CREATE TABLE IF NOT EXISTS user_notification_channels (
     id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     channel_type VARCHAR(32) NOT NULL CHECK (channel_type IN ('telegram', 'webhook', 'email')),
-    destination VARCHAR(512) NOT NULL, -- telegram_chat_id или URL вебхука
+    destination VARCHAR(512) NOT NULL,
     channel_metadata JSONB NOT NULL DEFAULT '{}'::jsonb,
     is_verified BOOLEAN NOT NULL DEFAULT TRUE,
     is_enabled BOOLEAN NOT NULL DEFAULT TRUE,
@@ -79,10 +62,9 @@ CREATE TABLE IF NOT EXISTS user_notification_channels (
     UNIQUE (user_id, channel_type)
 );
 
--- 1.5. Справочник маркетплейсов (UC-04, UC-16, UC-21)
 CREATE TABLE IF NOT EXISTS marketplaces (
     id SERIAL PRIMARY KEY,
-    code VARCHAR(32) NOT NULL UNIQUE CHECK (code IN ('wb', 'ozon')),
+    code VARCHAR(32) NOT NULL UNIQUE CHECK (code IN ('wb')),
     name VARCHAR(64) NOT NULL,
     base_url VARCHAR(255) NOT NULL,
     scrape_interval_minutes INT NOT NULL DEFAULT 30 CHECK (scrape_interval_minutes >= 1),
@@ -91,7 +73,6 @@ CREATE TABLE IF NOT EXISTS marketplaces (
     created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
 
--- 1.6. Категории товаров для поиска выгодных аналогов (UC-11)
 CREATE TABLE IF NOT EXISTS categories (
     id BIGSERIAL PRIMARY KEY,
     marketplace_id INT NOT NULL REFERENCES marketplaces(id) ON DELETE CASCADE,
@@ -102,7 +83,6 @@ CREATE TABLE IF NOT EXISTS categories (
     UNIQUE (marketplace_id, external_slug)
 );
 
--- 1.7. Глобальный каталог товаров (UC-04, UC-11, UC-14, UC-16, UC-20)
 CREATE TABLE IF NOT EXISTS products (
     id BIGSERIAL PRIMARY KEY,
     marketplace_id INT NOT NULL REFERENCES marketplaces(id) ON DELETE RESTRICT,
@@ -133,7 +113,6 @@ CREATE INDEX IF NOT EXISTS idx_products_marketplace_article ON products(marketpl
 CREATE INDEX IF NOT EXISTS idx_products_category_status ON products(category_id, status);
 CREATE INDEX IF NOT EXISTS idx_products_status_last_parsed ON products(status, last_parsed_at);
 
--- 1.8. Связь «Пользователь — Отслеживаемый товар» (UC-04, UC-05, UC-06, UC-07)
 CREATE TABLE IF NOT EXISTS user_tracked_products (
     id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -153,7 +132,6 @@ CREATE TABLE IF NOT EXISTS user_tracked_products (
 CREATE INDEX IF NOT EXISTS idx_utp_user_active ON user_tracked_products(user_id, is_active);
 CREATE INDEX IF NOT EXISTS idx_utp_product_active ON user_tracked_products(product_id, is_active);
 
--- 1.9. Временной ряд истории цен и наличия товара (UC-08, UC-09, UC-13, UC-14, UC-16)
 CREATE TABLE IF NOT EXISTS price_history (
     id BIGSERIAL PRIMARY KEY,
     product_id BIGINT NOT NULL REFERENCES products(id) ON DELETE CASCADE,
@@ -165,7 +143,6 @@ CREATE TABLE IF NOT EXISTS price_history (
 
 CREATE INDEX IF NOT EXISTS idx_price_history_product_date ON price_history(product_id, recorded_at DESC);
 
--- 1.10. Кэш ИИ-выжимок по отзывам товара (UC-12)
 CREATE TABLE IF NOT EXISTS product_reviews_summary (
     id BIGSERIAL PRIMARY KEY,
     product_id BIGINT NOT NULL REFERENCES products(id) ON DELETE CASCADE UNIQUE,
@@ -180,7 +157,6 @@ CREATE TABLE IF NOT EXISTS product_reviews_summary (
     expires_at TIMESTAMPTZ NOT NULL DEFAULT (NOW() + INTERVAL '7 days')
 );
 
--- 1.11. История отправленных алертов пользователям (защита от спама, UC-18, UC-19)
 CREATE TABLE IF NOT EXISTS price_alerts_log (
     id BIGSERIAL PRIMARY KEY,
     tracked_product_id BIGINT NOT NULL REFERENCES user_tracked_products(id) ON DELETE CASCADE,
@@ -199,12 +175,12 @@ CREATE TABLE IF NOT EXISTS price_alerts_log (
 
 CREATE INDEX IF NOT EXISTS idx_price_alerts_user_sent ON price_alerts_log(user_id, sent_at DESC);
 
--- 1.12. Подписки пользователей (UC-10, UC-24)
 CREATE TABLE IF NOT EXISTS subscriptions (
     id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     plan_code VARCHAR(32) NOT NULL DEFAULT 'premium' CHECK (plan_code IN ('free', 'premium')),
     status VARCHAR(32) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'expired', 'cancelled')),
+    auto_renew BOOLEAN NOT NULL DEFAULT TRUE,
     started_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     expires_at TIMESTAMPTZ NOT NULL,
     granted_by_admin_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
@@ -214,7 +190,6 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 
 CREATE INDEX IF NOT EXISTS idx_subscriptions_user_status ON subscriptions(user_id, status);
 
--- 1.13. Финансовые платежи и транзакции эквайринга (UC-10, UC-24)
 CREATE TABLE IF NOT EXISTS payments (
     id BIGSERIAL PRIMARY KEY,
     user_id BIGINT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -235,7 +210,6 @@ CREATE TABLE IF NOT EXISTS payments (
 
 CREATE INDEX IF NOT EXISTS idx_payments_status_created ON payments(status, created_at DESC);
 
--- 1.14. Журнал выполнения задач парсинга и Anti-Bot событий (UC-21, UC-22, UC-25)
 CREATE TABLE IF NOT EXISTS scraping_jobs_log (
     id BIGSERIAL PRIMARY KEY,
     product_id BIGINT REFERENCES products(id) ON DELETE SET NULL,
@@ -255,7 +229,6 @@ CREATE TABLE IF NOT EXISTS scraping_jobs_log (
 CREATE INDEX IF NOT EXISTS idx_scraping_jobs_created ON scraping_jobs_log(created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_scraping_jobs_mp_status ON scraping_jobs_log(marketplace_id, http_status);
 
--- 1.15. Журнал системного аудита и действий администраторов (UC-23, UC-24, UC-26, UC-27)
 CREATE TABLE IF NOT EXISTS audit_logs (
     id BIGSERIAL PRIMARY KEY,
     actor_user_id BIGINT REFERENCES users(id) ON DELETE SET NULL,
@@ -271,12 +244,6 @@ CREATE TABLE IF NOT EXISTS audit_logs (
 
 CREATE INDEX IF NOT EXISTS idx_audit_logs_Filter ON audit_logs(severity, event_type, created_at DESC);
 
-
--- =============================================================================
--- 2. ТРИГГЕРНЫЕ ФУНКЦИИ И ТРИГГЕРЫ (5 ШТ.)
--- =============================================================================
-
--- 2.1. Триггер №1: Контроль тарифного лимита отслеживаемых товаров пользователя (UC-04)
 CREATE OR REPLACE FUNCTION fn_trg_check_tracking_limit()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -286,7 +253,6 @@ DECLARE
     v_max_allowed INT;
     v_is_blocked BOOLEAN;
 BEGIN
-    -- Если запись деактивируется, лимит не проверяем
     IF NEW.is_active = FALSE THEN
         RETURN NEW;
     END IF;
@@ -323,22 +289,20 @@ BEFORE INSERT OR UPDATE ON user_tracked_products
 FOR EACH ROW
 EXECUTE FUNCTION fn_trg_check_tracking_limit();
 
-
--- 2.2. Триггер №2: Синхронизация карточки товара и авто-детекция фейковых скидок при добавлении точки цены (UC-14, UC-16)
 CREATE OR REPLACE FUNCTION fn_trg_sync_product_on_price_insert()
 RETURNS TRIGGER
 LANGUAGE plpgsql
 AS $$
 DECLARE
     v_median_price NUMERIC(12, 2);
+    v_max_price NUMERIC(12, 2);
     v_is_fake BOOLEAN := FALSE;
     v_real_discount NUMERIC(6, 2) := 0.00;
 BEGIN
-    -- Рассчитываем историческую медиану за последние 60 дней (не включая только что вставленную запись, если есть история)
-    SELECT ROUND(
-        CAST(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ph.price) AS NUMERIC), 2
-    )
-      INTO v_median_price
+    SELECT
+        ROUND(CAST(PERCENTILE_CONT(0.5) WITHIN GROUP (ORDER BY ph.price) AS NUMERIC), 2),
+        MAX(ph.price)
+      INTO v_median_price, v_max_price
       FROM price_history ph
      WHERE ph.product_id = NEW.product_id
        AND ph.recorded_at >= NOW() - INTERVAL '60 days';
@@ -346,18 +310,20 @@ BEGIN
     IF v_median_price IS NULL OR v_median_price <= 0 THEN
         v_median_price := NEW.price;
     END IF;
+    IF v_max_price IS NULL OR v_max_price <= 0 THEN
+        v_max_price := NEW.price;
+    END IF;
 
-    -- Реализация UC-14: Детекция искусственных («фейковых») скидок
-    -- Если продавец указал зачеркнутую цену (original_price > current_price),
-    -- проверяем, не завышена ли зачеркнутая цена относительно исторической медианы (>15%)
-    -- и не выше ли текущая цена самой исторической медианы.
     IF NEW.original_price IS NOT NULL AND NEW.original_price > NEW.price THEN
         IF NEW.original_price > (v_median_price * 1.15) AND NEW.price >= (v_median_price * 0.95) THEN
+            v_is_fake := TRUE;
+        ELSIF NEW.original_price > (v_median_price * 1.25)
+          AND NEW.original_price > (v_max_price * 1.10)
+          AND ((v_median_price - NEW.price) / NULLIF(v_median_price, 0)) < (((NEW.original_price - NEW.price) / NULLIF(NEW.original_price, 0)) * 0.5) THEN
             v_is_fake := TRUE;
         END IF;
     END IF;
 
-    -- Реальный процент скидки относительно исторической медианы
     IF v_median_price > 0 THEN
         v_real_discount := ROUND(((v_median_price - NEW.price) / v_median_price) * 100.0, 2);
     END IF;
@@ -383,8 +349,6 @@ AFTER INSERT ON price_history
 FOR EACH ROW
 EXECUTE FUNCTION fn_trg_sync_product_on_price_insert();
 
-
--- 2.3. Триггер №3: Управление жизненным циклом активности товара при добавлении/удалении отслеживания (UC-04, UC-07, UC-20)
 CREATE OR REPLACE FUNCTION fn_trg_handle_tracking_lifecycle()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -412,7 +376,6 @@ BEGIN
                updated_at = NOW()
          WHERE id = v_product_id;
     ELSE
-        -- UC-07 п.3: Если товар больше никто не отслеживает, он помечается как неактивный
         UPDATE products
            SET status = CASE WHEN status = 'active' THEN 'inactive' ELSE status END,
                last_tracked_at = NOW(),
@@ -433,8 +396,6 @@ AFTER INSERT OR UPDATE OR DELETE ON user_tracked_products
 FOR EACH ROW
 EXECUTE FUNCTION fn_trg_handle_tracking_lifecycle();
 
-
--- 2.4. Триггер №4: Каскадная блокировка пользователя, отзыв JWT-сессий и остановка отслеживания (UC-23)
 CREATE OR REPLACE FUNCTION fn_trg_enforce_user_block()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -443,20 +404,17 @@ BEGIN
     IF NEW.is_blocked = TRUE AND (OLD.is_blocked = FALSE OR OLD.is_blocked IS NULL) THEN
         NEW.blocked_at := NOW();
 
-        -- 1. Инвалидируем все активные сессии пользователя
         UPDATE user_sessions
            SET is_revoked = TRUE
          WHERE user_id = NEW.id
            AND is_revoked = FALSE;
 
-        -- 2. Деактивируем все отслеживания пользователя (триггер №3 автоматически переведет уникальные товары в inactive)
         UPDATE user_tracked_products
            SET is_active = FALSE,
                updated_at = NOW()
          WHERE user_id = NEW.id
            AND is_active = TRUE;
 
-        -- 3. Записываем событие в журнал аудита
         INSERT INTO audit_logs (actor_user_id, event_type, severity, entity_type, entity_id, description, details_json)
         VALUES (
             NULL,
@@ -480,8 +438,6 @@ BEFORE UPDATE OF is_blocked ON users
 FOR EACH ROW
 EXECUTE FUNCTION fn_trg_enforce_user_block();
 
-
--- 2.5. Триггер №5: Автоматическая активация Premium-подписки и смена роли при успешной оплате (UC-10)
 CREATE OR REPLACE FUNCTION fn_trg_upgrade_role_on_payment()
 RETURNS TRIGGER
 LANGUAGE plpgsql
@@ -493,13 +449,11 @@ BEGIN
     IF NEW.status = 'succeeded' AND OLD.status <> 'succeeded' THEN
         SELECT id INTO v_premium_role_id FROM roles WHERE code = 'premium' LIMIT 1;
 
-        -- Деактивируем старые активные подписки
         UPDATE subscriptions
            SET status = 'expired'
          WHERE user_id = NEW.user_id
            AND status = 'active';
 
-        -- Создаем новую активную подписку
         INSERT INTO subscriptions (user_id, plan_code, status, started_at, expires_at)
         VALUES (
             NEW.user_id,
@@ -513,14 +467,12 @@ BEGIN
         NEW.subscription_id := v_sub_id;
         NEW.paid_at := COALESCE(NEW.paid_at, NOW());
 
-        -- Повышаем роль пользователя до Premium (если он не Admin)
         UPDATE users
            SET role_id = v_premium_role_id,
                updated_at = NOW()
          WHERE id = NEW.user_id
            AND role_id <> (SELECT id FROM roles WHERE code = 'admin' LIMIT 1);
 
-        -- Фиксируем в журнале аудита
         INSERT INTO audit_logs (actor_user_id, event_type, severity, entity_type, entity_id, description, details_json)
         VALUES (
             NEW.user_id,
@@ -543,12 +495,6 @@ BEFORE UPDATE OF status ON payments
 FOR EACH ROW
 EXECUTE FUNCTION fn_trg_upgrade_role_on_payment();
 
-
--- =============================================================================
--- 3. ХРАНИМЫЕ ФУНКЦИИ (4 ШТ.)
--- =============================================================================
-
--- 3.1. Функция №1: Расчет базовой и расширенной аналитики цен за выбранный период (UC-08, UC-14)
 CREATE OR REPLACE FUNCTION fn_get_product_price_analytics(
     p_product_id BIGINT,
     p_days INT DEFAULT 30
@@ -610,8 +556,6 @@ BEGIN
 END;
 $$;
 
-
--- 3.2. Функция №2: Поиск и ранжирование более выгодных аналогов по комплексному «Индексу выгоды» (Value Score) и целевому ПВЗ (UC-11)
 DROP FUNCTION IF EXISTS fn_find_better_alternatives(BIGINT, INT);
 DROP FUNCTION IF EXISTS fn_find_better_alternatives(BIGINT, INT, BIGINT);
 
@@ -659,14 +603,10 @@ BEGIN
         RETURN;
     END IF;
 
-    -- Если целевой ПВЗ не передан явно, берем ПВЗ исходного товара
     IF p_pvz_dest IS NULL THEN
         p_pvz_dest := v_source_dest;
     END IF;
 
-    -- Комплексный Индекс выгоды (Value Score):
-    -- Учитывает качество (rating * 20), доверие по числу отзывов (LN(reviews + 1) * 4)
-    -- и отношение базовой цены к цене кандидата.
     v_source_score := ROUND(
         (
             (COALESCE(v_source_rating, 4.0) * 16.0) +
@@ -741,8 +681,6 @@ BEGIN
 END;
 $$;
 
-
--- 3.3. Функция №3: Математическое прогнозирование динамики цен методом линейной регрессии и волатильности (UC-13)
 CREATE OR REPLACE FUNCTION fn_calculate_linear_forecast(
     p_product_id BIGINT,
     p_history_days INT DEFAULT 60,
@@ -814,8 +752,6 @@ BEGIN
 END;
 $$;
 
-
--- 3.4. Функция №4: Выборка подписчиков для отправки алертов при снижении цены или появлении в наличии (UC-18, UC-19)
 CREATE OR REPLACE FUNCTION fn_get_triggered_subscribers(
     p_product_id BIGINT,
     p_old_price NUMERIC(12, 2),
@@ -859,10 +795,8 @@ BEGIN
       AND utp.is_active = TRUE
       AND u.is_blocked = FALSE
       AND (
-          -- Условие 1 (UC-19): Товар снова появился в наличии
           (p_old_in_stock = FALSE AND p_new_in_stock = TRUE AND utp.notify_on_restock = TRUE)
           OR
-          -- Условие 2 (UC-18): Цена стала ниже или равна целевой (и мы еще не слали алерт по этой или более низкой цене)
           (
               p_new_in_stock = TRUE
               AND p_new_price <= utp.target_price
@@ -872,12 +806,6 @@ BEGIN
 END;
 $$;
 
-
--- =============================================================================
--- 4. ХРАНИМЫЕ ПРОЦЕДУРЫ (3 ШТ.)
--- =============================================================================
-
--- 4.1. Процедура №1: Оптимизация каталога, заморозка неактивных пользователей и архивация товаров (UC-20 + Вопрос оптимизации №1 и №2)
 CREATE OR REPLACE PROCEDURE sp_cleanup_inactive_catalog(
     p_inactive_days INT DEFAULT 30,
     INOUT p_paused_users_count INT DEFAULT 0,
@@ -886,8 +814,6 @@ CREATE OR REPLACE PROCEDURE sp_cleanup_inactive_catalog(
 LANGUAGE plpgsql
 AS $$
 BEGIN
-    -- Шаг 1 (Вопрос оптимизации №2): Если пользователь не заходил в API более p_inactive_days дней
-    -- И у него НЕ привязан активный Telegram-канал, приостанавливаем его отслеживания
     WITH paused_utp AS (
         UPDATE user_tracked_products utp
            SET is_active = FALSE,
@@ -907,8 +833,6 @@ BEGIN
     )
     SELECT COUNT(DISTINCT user_id) INTO p_paused_users_count FROM paused_utp;
 
-    -- Шаг 2 (UC-20 и Вопрос оптимизации №1): Переводим товары со статусом inactive (0 подписчиков),
-    -- которые не отслеживались более p_inactive_days дней, в статус archived (история цен сохраняется!)
     WITH archived_prods AS (
         UPDATE products p
            SET status = 'archived',
@@ -942,8 +866,6 @@ BEGIN
 END;
 $$;
 
-
--- 4.2. Процедура №2: Ручное управление подпиской пользователя администратором с аудитом (UC-24)
 CREATE OR REPLACE PROCEDURE sp_admin_grant_subscription(
     p_admin_id BIGINT,
     p_target_user_id BIGINT,
@@ -1005,8 +927,6 @@ BEGIN
 END;
 $$;
 
-
--- 4.3. Процедура №3: Транзакционная запись результата скрапинга карточки товара (UC-16, UC-22)
 CREATE OR REPLACE PROCEDURE sp_record_scraped_snapshot(
     p_product_id BIGINT,
     p_new_price NUMERIC(12, 2),
@@ -1016,7 +936,8 @@ CREATE OR REPLACE PROCEDURE sp_record_scraped_snapshot(
     p_response_time_ms INT,
     p_user_agent VARCHAR(255),
     p_queue_name VARCHAR(64) DEFAULT 'default',
-    p_error_message TEXT DEFAULT NULL
+    p_error_message TEXT DEFAULT NULL,
+    p_task_id VARCHAR(128) DEFAULT NULL
 )
 LANGUAGE plpgsql
 AS $$
@@ -1030,14 +951,14 @@ BEGIN
       FROM products
      WHERE id = p_product_id;
 
-    -- Записываем событие в лог скрапера
     INSERT INTO scraping_jobs_log (
-        product_id, marketplace_id, queue_name, http_status,
+        product_id, marketplace_id, task_id, queue_name, http_status,
         response_time_ms, is_antibot_block, user_agent, error_message
     )
     VALUES (
         p_product_id,
         v_marketplace_id,
+        p_task_id,
         p_queue_name,
         p_http_status,
         p_response_time_ms,
@@ -1046,7 +967,6 @@ BEGIN
         p_error_message
     );
 
-    -- Если 404 — товар удален с маркетплейса (UC-16 Исключение 2)
     IF p_http_status = 404 THEN
         UPDATE products
            SET status = 'archived',
@@ -1056,8 +976,6 @@ BEGIN
         RETURN;
     END IF;
 
-    -- При успешном ответе (200) добавляем точку в историю цен
-    -- (триггер trg_sync_product_on_price_insert сам обновит карточку товара и проверит фейковую скидку)
     IF p_http_status = 200 AND p_new_price IS NOT NULL THEN
         INSERT INTO price_history (product_id, price, original_price, in_stock, recorded_at)
         VALUES (p_product_id, p_new_price, p_original_price, p_in_stock, NOW());
@@ -1065,12 +983,6 @@ BEGIN
 END;
 $$;
 
-
--- =============================================================================
--- 5. ПРЕДСТАВЛЕНИЯ (VIEW, 4 ШТ.)
--- =============================================================================
-
--- 5.1. Представление №1: Уникальные активные товары для планировщика задач Celery Beat (UC-17)
 CREATE OR REPLACE VIEW v_active_products_to_scrape AS
 SELECT
     p.id AS product_id,
@@ -1099,8 +1011,6 @@ WHERE p.status = 'active'
   AND m.is_active = TRUE
 GROUP BY p.id, m.id;
 
-
--- 5.2. Представление №2: Детальная витрина отслеживаемых товаров пользователя (UC-05, UC-14)
 CREATE OR REPLACE VIEW v_user_tracked_catalog_detailed AS
 SELECT
     utp.id AS tracking_id,
@@ -1140,8 +1050,6 @@ JOIN products p ON p.id = utp.product_id
 JOIN marketplaces m ON m.id = p.marketplace_id
 LEFT JOIN categories c ON c.id = p.category_id;
 
-
--- 5.3. Представление №3: Дашборд состояния парсеров и Anti-Bot блокировок за 24 часа (UC-25)
 CREATE OR REPLACE VIEW v_scraper_health_dashboard AS
 SELECT
     m.id AS marketplace_id,
@@ -1165,8 +1073,6 @@ LEFT JOIN scraping_jobs_log sjl
  AND sjl.created_at >= NOW() - INTERVAL '24 hours'
 GROUP BY m.id, m.code, m.name;
 
-
--- 5.4. Представление №4: Финансовая аналитика и конверсия подписок для администратора (UC-24)
 CREATE OR REPLACE VIEW v_admin_financial_metrics AS
 SELECT
     COALESCE(SUM(pay.amount) FILTER (WHERE pay.status = 'succeeded'), 0.00) AS total_revenue_rub,

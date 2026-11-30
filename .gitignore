@@ -34,5 +34,11 @@ tmp/
 
 # Local scratch & reference files
 accounts.txt
+/*.txt
+/ответы_для_курсача.md
 refrence.jpg
+*.drawio
+*.drawio.bkp
+*.drawio.dtmp
+screenshots/
 

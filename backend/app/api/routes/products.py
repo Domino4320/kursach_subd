@@ -94,6 +94,7 @@ def _orm_to_tracked_item(utp: UserTrackedProduct) -> TrackedProductItemOut:
         product_status=p.status,
         tracking_active=bool(utp.is_active),
         notify_on_restock=bool(utp.notify_on_restock),
+        notify_on_any_drop=bool(utp.notify_on_any_drop),
         custom_note=utp.custom_note,
         region_code=geo["region_code"],
         pvz_label=geo["pvz_label"],
@@ -320,26 +321,15 @@ async def add_product_to_tracking(
             },
         )
     else:
-        # Если товар уже был в каталоге, но пользователь выбрал другой ПВЗ / город, передал уточненную цену Ozon
-        # или товар был неактивен — обновляем данные карточки
         current_specs = dict(product.specs_json or {})
         existing_dest = current_specs.get("wb_dest")
         existing_pvz = current_specs.get("pvz_label")
-        existing_price_source = current_specs.get("price_source")
         effective_hint_price = payload.initial_price
-        if (
-            effective_hint_price is None
-            and mp_code == "ozon"
-            and product.current_price
-            and existing_price_source in ("user_input", "ozon_api")
-        ):
-            effective_hint_price = float(product.current_price)
 
         if (
             product.status in ("inactive", "archived")
             or existing_dest != requested_geo.wb_dest
             or (effective_pvz_address and existing_pvz != effective_pvz_address)
-            or (mp_code == "ozon" and payload.initial_price and payload.initial_price > 0)
         ):
             try:
                 scraped = await AntiBotMarketplaceScraper.scrape_product(
@@ -399,6 +389,7 @@ async def add_product_to_tracking(
         if link:
             link.target_price = target_price_dec
             link.notify_on_restock = payload.notify_on_restock
+            link.notify_on_any_drop = payload.notify_on_any_drop
             link.is_active = True
             if payload.custom_note is not None:
                 link.custom_note = payload.custom_note
@@ -408,6 +399,7 @@ async def add_product_to_tracking(
                 product_id=product.id,
                 target_price=target_price_dec,
                 notify_on_restock=payload.notify_on_restock,
+                notify_on_any_drop=payload.notify_on_any_drop,
                 is_active=True,
                 custom_note=payload.custom_note,
             )
@@ -441,20 +433,11 @@ async def change_product_delivery_region(
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
 
-    existing_specs = dict(product.specs_json or {})
-    preserved_hint_price = (
-        float(product.current_price)
-        if product.marketplace.code == "ozon"
-        and product.current_price
-        and existing_specs.get("price_source") in ("user_input", "ozon_api")
-        else None
-    )
-
     scraped = await AntiBotMarketplaceScraper.scrape_product(
         product.marketplace.code,
         product.article,
         source_url=product.url,
-        hint_price=preserved_hint_price,
+        hint_price=None,
         fallback_title=product.title,
         region_code=payload.region_code,
         custom_dest=payload.custom_dest,
@@ -532,8 +515,7 @@ async def list_tracked_products(
         )
     )
 
-    if marketplace_code and marketplace_code.strip() in ("wb", "ozon"):
-        stmt = stmt.where(Marketplace.code == marketplace_code.strip())
+    stmt = stmt.where(Marketplace.code == "wb")
 
     if search and search.strip():
         q = f"%{search.strip()}%"
@@ -580,8 +562,7 @@ async def list_global_catalog(
     Возвращает каталог всех товаров, добавленных в систему, с возможностью фильтрации по маркетплейсу и быстрому поиску.
     """
     stmt = select(Product).join(Marketplace, Product.marketplace_id == Marketplace.id)
-    if marketplace_code and marketplace_code.strip() in ("wb", "ozon"):
-        stmt = stmt.where(Marketplace.code == marketplace_code.strip())
+    stmt = stmt.where(Marketplace.code == "wb")
     if search and search.strip():
         q = f"%{search.strip()}%"
         stmt = stmt.where(
@@ -682,6 +663,7 @@ async def get_product_detail(
         "tracking_id": utp.id if utp else None,
         "target_price": float(utp.target_price) if utp else None,
         "notify_on_restock": utp.notify_on_restock if utp else True,
+        "notify_on_any_drop": utp.notify_on_any_drop if utp else False,
         "custom_note": utp.custom_note if utp else None,
         "tracking_active": bool(utp.is_active) if utp else False,
         **geo,
@@ -712,6 +694,8 @@ async def update_tracking_parameters(
         link.target_price = Decimal(str(round(payload.target_price, 2)))
     if payload.notify_on_restock is not None:
         link.notify_on_restock = payload.notify_on_restock
+    if payload.notify_on_any_drop is not None:
+        link.notify_on_any_drop = payload.notify_on_any_drop
     if payload.is_active is not None:
         link.is_active = payload.is_active
     if payload.custom_note is not None:

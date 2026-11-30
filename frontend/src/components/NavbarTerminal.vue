@@ -1,8 +1,6 @@
 <template>
-  <!-- Десктопный левый сайдбар (в стиле референса) -->
   <aside class="hidden lg:flex flex-col items-center justify-between w-[92px] shrink-0 sticky top-0 h-screen py-5 px-2.5 bg-[#F2F4F7] dark:bg-[#0F1318] border-r border-[#D5D9E0] dark:border-[#1E242D] z-40">
     <div class="flex flex-col items-center w-full gap-5">
-      <!-- Логотип -->
       <router-link
         to="/app/dashboard"
         class="w-11 h-11 rounded-2xl bg-gradient-to-br from-[#D4A73A] to-[#B0841D] dark:from-[#E5B94C] dark:to-[#C59626] flex items-center justify-center text-white dark:text-[#0B0E11] font-bold text-base shadow-md shadow-[#C59626]/20 hover:scale-105 transition-transform"
@@ -11,7 +9,6 @@
         PP
       </router-link>
 
-      <!-- Навигация -->
       <nav class="flex flex-col items-center w-full gap-2">
         <router-link
           v-for="item in navItems"
@@ -37,7 +34,6 @@
     </div>
   </aside>
 
-  <!-- Мобильная плавающая нижняя панель (как на референсе) -->
   <nav
     v-if="auth.isAuthenticated"
     class="lg:hidden fixed bottom-3 left-3 right-3 z-50 bg-[#F6F7F9]/95 dark:bg-[#141920]/95 backdrop-blur-md border border-[#D5D9E0] dark:border-[#262E3A] rounded-2xl px-2 py-1.5 shadow-xl flex items-center justify-around gap-1"

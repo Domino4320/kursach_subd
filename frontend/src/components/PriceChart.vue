@@ -267,7 +267,6 @@ const yTicks = computed(() => {
   return arr
 })
 
-
 const formatShortRub = (v) => {
   const cfg = CURRENCIES[currency.value] || CURRENCIES.RUB
   const converted = Number(v) * cfg.rate
