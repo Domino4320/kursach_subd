@@ -13,7 +13,7 @@
         </div>
         <div class="text-right">
           <div class="text-xs text-slate-400">К оплате</div>
-          <div class="text-xl font-extrabold text-indigo-600 dark:text-indigo-400">{{ sessionInfo?.amount || amount }} ₽</div>
+          <div class="text-xl font-extrabold text-indigo-600 dark:text-indigo-400">{{ formatPrice(sessionInfo?.amount || amount) }}</div>
         </div>
       </div>
 
@@ -83,7 +83,7 @@
             :disabled="processing"
             class="btn-primary w-full py-3 text-sm"
           >
-            {{ processing ? 'Обработка платежа...' : `Оплатить ${sessionInfo?.amount || amount} ₽` }}
+            {{ processing ? 'Обработка платежа...' : `Оплатить ${formatPrice(sessionInfo?.amount || amount)}` }}
           </button>
 
           <button
@@ -104,11 +104,13 @@
 import { ref, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { useCurrency } from '../composables/useCurrency'
 import api from '../api/client'
 
 const route = useRoute()
 const router = useRouter()
 const auth = useAuthStore()
+const { formatPrice } = useCurrency()
 
 const paymentId = route.params.paymentId
 const amount = route.query.amount || '490'

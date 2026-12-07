@@ -40,5 +40,6 @@ refrence.jpg
 *.drawio
 *.drawio.bkp
 *.drawio.dtmp
+/*.docx
 screenshots/
 

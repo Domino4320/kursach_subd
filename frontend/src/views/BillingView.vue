@@ -49,7 +49,7 @@
             Отлично подходит для знакомства с сервисом и отслеживания самых нужных покупок.
           </p>
           <div class="mt-6 flex items-baseline gap-1">
-            <span class="text-4xl font-extrabold text-slate-900 dark:text-white">0 ₽</span>
+            <span class="text-4xl font-extrabold text-slate-900 dark:text-white">{{ formatPrice(0) }}</span>
             <span class="text-sm text-slate-500 dark:text-slate-400">/ навсегда</span>
           </div>
 
@@ -110,7 +110,7 @@
             Для активных покупателей и селлеров: расширенные лимиты, глубокая аналитика и экспорт отчетов.
           </p>
           <div class="mt-6 flex items-baseline gap-2">
-            <span class="text-4xl font-extrabold text-indigo-600 dark:text-indigo-400">490 ₽</span>
+            <span class="text-4xl font-extrabold text-indigo-600 dark:text-indigo-400">{{ formatPrice(490) }}</span>
             <span class="text-sm text-slate-500 dark:text-slate-400">/ 30 дней</span>
           </div>
 
@@ -164,7 +164,7 @@
             :disabled="loadingCheckout"
             class="btn-primary w-full py-3"
           >
-            {{ loadingCheckout ? 'Переход к оплате...' : (auth.isPremium ? 'Продлить PRO еще на 30 дней (490 ₽)' : 'Подключить PRO за 490 ₽') }}
+            {{ loadingCheckout ? 'Переход к оплате...' : (auth.isPremium ? `Продлить PRO еще на 30 дней (${formatPrice(490)})` : `Подключить PRO за ${formatPrice(490)}`) }}
           </button>
 
           <button
@@ -247,7 +247,7 @@
                 PRO Подписка ({{ tx.duration_days }} дн.)
               </td>
               <td class="py-3.5 px-6 font-semibold text-slate-900 dark:text-white">
-                {{ Number(tx.amount).toLocaleString('ru-RU') }} {{ tx.currency }}
+                {{ formatPrice(tx.amount) }}
               </td>
               <td class="py-3.5 px-6">
                 <span v-if="tx.status === 'succeeded'" class="badge-success">
@@ -282,9 +282,11 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { useCurrency } from '../composables/useCurrency'
 import api from '../api/client'
 
 const auth = useAuthStore()
+const { formatPrice } = useCurrency()
 const router = useRouter()
 
 const payments = ref([])
