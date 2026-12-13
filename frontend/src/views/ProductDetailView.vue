@@ -84,9 +84,92 @@
                 </div>
               </div>
 
-              <a :href="product.url" target="_blank" rel="noopener" class="btn-primary !text-xs">
-                Открыть на {{ product.marketplace_name }} ↗
-              </a>
+              <div class="flex flex-wrap items-center gap-2">
+                <span
+                  v-if="product.tracking_active"
+                  class="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 text-xs font-semibold"
+                >
+                  ✓ Отслеживается
+                </span>
+                <button
+                  v-else
+                  type="button"
+                  @click="trackCurrentProduct"
+                  :disabled="trackingMainProduct"
+                  class="btn-secondary !text-xs !py-2 !px-3.5"
+                >
+                  {{ trackingMainProduct ? 'Добавление...' : '+ Отслеживать' }}
+                </button>
+                <a :href="product.url" target="_blank" rel="noopener" class="btn-primary !text-xs">
+                  Открыть на {{ product.marketplace_name }} ↗
+                </a>
+              </div>
+            </div>
+
+            <div
+              v-if="product.tracking_active"
+              class="p-3.5 rounded-xl bg-amber-50/60 dark:bg-amber-950/20 border border-amber-200/70 dark:border-amber-800/40 space-y-2"
+            >
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-semibold text-amber-800 dark:text-amber-300">Заметка к товару</span>
+                <button
+                  v-if="!editingNote"
+                  type="button"
+                  @click="startEditNote"
+                  class="text-xs font-medium text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  {{ product.custom_note ? 'Изменить' : '+ Добавить заметку' }}
+                </button>
+              </div>
+
+              <div v-if="!editingNote">
+                <p
+                  v-if="product.custom_note"
+                  class="text-xs text-slate-700 dark:text-slate-200 whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed"
+                  :class="!noteExpanded && isLongNote(product.custom_note) ? 'line-clamp-2' : ''"
+                >
+                  {{ product.custom_note }}
+                </p>
+                <p v-else class="text-xs text-slate-400 dark:text-slate-500">
+                  Заметка пока не добавлена.
+                </p>
+                <button
+                  v-if="product.custom_note && isLongNote(product.custom_note)"
+                  type="button"
+                  @click="noteExpanded = !noteExpanded"
+                  class="mt-1 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                >
+                  {{ noteExpanded ? 'Свернуть' : 'Показать полностью' }}
+                </button>
+              </div>
+
+              <div v-else class="space-y-2">
+                <textarea
+                  v-model="noteDraft"
+                  @input="noteError = ''"
+                  rows="3"
+                  maxlength="300"
+                  placeholder="Например: подарок на день рождения, дождаться скидки..."
+                  class="input-field !py-2 !text-xs resize-y"
+                />
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <span
+                    class="text-[11px] font-mono"
+                    :class="noteDraft.length > FIELD_LIMITS.customNote.max ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-400'"
+                  >
+                    {{ noteDraft.length }} / {{ FIELD_LIMITS.customNote.max }}
+                  </span>
+                  <div class="flex items-center gap-2">
+                    <button type="button" @click="cancelEditNote" class="btn-secondary !py-1.5 !px-3 !text-xs">
+                      Отмена
+                    </button>
+                    <button type="button" @click="saveProductNote" :disabled="savingNote" class="btn-primary !py-1.5 !px-3.5 !text-xs">
+                      {{ savingNote ? 'Сохранение...' : 'Сохранить' }}
+                    </button>
+                  </div>
+                </div>
+                <p v-if="noteError" class="text-[11px] text-rose-600 dark:text-rose-400">{{ noteError }}</p>
+              </div>
             </div>
 
             <div class="pt-1 space-y-2">
@@ -447,8 +530,14 @@
               >
                 Та же цена
               </div>
+              <span
+                v-if="cand.is_tracked_by_me"
+                class="mt-2 inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-lg bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 font-semibold"
+              >
+                ✓ Отслеживается
+              </span>
               <button
-                v-if="!cand.candidate_id && !cand.product_id"
+                v-else
                 @click="trackAnalogProduct(cand)"
                 :disabled="trackingAnalogArt === cand.article"
                 class="mt-2 text-[11px] px-2.5 py-1 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 font-medium transition-colors"
@@ -501,9 +590,17 @@ import { useRoute } from 'vue-router'
 import api from '../api/client'
 import PriceChart from '../components/PriceChart.vue'
 import { useAuthStore } from '../stores/auth'
+import { useToast } from '../composables/useToast'
+import {
+  FIELD_LIMITS,
+  validateCustomNote,
+  validatePvzQuery,
+  extractApiError,
+} from '../utils/validation'
 
 const route = useRoute()
 const auth = useAuthStore()
+const toast = useToast()
 
 const productTabs = [
   { id: 'overview', label: 'Обзор и график цен' },
@@ -521,6 +618,7 @@ const analytics = ref(null)
 const historyPoints = ref([])
 
 const selectedRegion = ref('by_minsk')
+const overridePvz = ref(null)
 const updatingRegion = ref(false)
 const detailPvzList = ref([])
 const detailPvzSearch = ref('')
@@ -558,6 +656,13 @@ const altMessage = ref('')
 const altError = ref('')
 const altPvzLabel = ref('')
 const trackingAnalogArt = ref('')
+const trackingMainProduct = ref(false)
+
+const noteExpanded = ref(false)
+const editingNote = ref(false)
+const noteDraft = ref('')
+const noteError = ref('')
+const savingNote = ref(false)
 
 const exportError = ref('')
 
@@ -621,9 +726,9 @@ const getAnalogPriceDiff = (cand) => {
 
 const searchDetailPvzList = async () => {
   const q = detailPvzSearch.value.trim()
-  if (!q) {
-    detailPvzList.value = []
-    detailPvzSearched.value = false
+  const errText = validatePvzQuery(q)
+  if (errText) {
+    toast.error(errText)
     return
   }
   detailPvzSearching.value = true
@@ -638,9 +743,10 @@ const searchDetailPvzList = async () => {
     })
     detailPvzList.value = Array.isArray(res.data) ? res.data : []
     detailPvzSearched.value = true
-  } catch {
+  } catch (e) {
     detailPvzList.value = []
     detailPvzSearched.value = true
+    toast.error(extractApiError(e, 'Не удалось выполнить поиск ПВЗ'))
   } finally {
     detailPvzSearching.value = false
   }
@@ -657,9 +763,16 @@ const loadCoreData = async () => {
   altMessage.value = ''
   altError.value = ''
   try {
+    const pvzParams = overridePvz.value
+      ? {
+          region_code: overridePvz.value.region_code,
+          custom_dest: overridePvz.value.custom_dest ?? undefined,
+          pvz_address: overridePvz.value.pvz_address || undefined,
+        }
+      : {}
     const [detailRes, basicRes, histRes, regRes] = await Promise.all([
-      api.get(`/products/${pid}/detail`),
-      api.get(`/analytics/${pid}/basic`, { params: { days: periodDays.value } }),
+      api.get(`/products/${pid}/detail`, { params: pvzParams }),
+      api.get(`/analytics/${pid}/basic`, { params: { days: periodDays.value, ...pvzParams } }),
       api.get(`/analytics/${pid}/history`, { params: { days: periodDays.value } }),
       api.get('/products/regions').catch(() => ({ data: [] })),
     ])
@@ -669,8 +782,13 @@ const loadCoreData = async () => {
     }
     product.value = detailRes.data
     selectedRegion.value = detailRes.data.region_code || 'by_minsk'
+    editingNote.value = false
+    noteExpanded.value = false
+    noteError.value = ''
     analytics.value = basicRes.data
     historyPoints.value = histRes.data.points
+  } catch (err) {
+    toast.error(extractApiError(err, 'Не удалось загрузить карточку товара'))
   } finally {
     if (String(route.params.id) === String(pid)) {
       loading.value = false
@@ -682,8 +800,6 @@ const onDetailRegionSelectChange = async () => {
   detailPvzSearch.value = ''
   detailPvzList.value = []
   detailPvzSearched.value = false
-  localStorage.removeItem('pulseprice_pvz_dest')
-  localStorage.removeItem('pulseprice_pvz_address')
   await applyRegionOrPvzUpdate(selectedRegion.value, null, null)
 }
 
@@ -697,20 +813,25 @@ const applyRegionOrPvzUpdate = async (regCode, customDest, pvzAddress) => {
   if (!product.value) return
   updatingRegion.value = true
   try {
-    localStorage.setItem('pulseprice_region_code', regCode)
-    if (customDest) localStorage.setItem('pulseprice_pvz_dest', String(customDest))
-    if (pvzAddress) localStorage.setItem('pulseprice_pvz_address', pvzAddress)
+    overridePvz.value = {
+      region_code: regCode,
+      custom_dest: customDest ?? null,
+      pvz_address: pvzAddress || null,
+    }
     await api.post(`/products/${product.value.id}/region`, {
       region_code: regCode,
       custom_dest: customDest || undefined,
       pvz_address: pvzAddress || undefined,
     })
     await loadCoreData()
+    toast.success('Цена пересчитана для выбранного ПВЗ')
     if (activeTab.value === 'alternatives') {
       await loadAlternatives()
     } else {
       alternatives.value = []
     }
+  } catch (err) {
+    toast.error(extractApiError(err, 'Не удалось обновить цену для выбранного ПВЗ'))
   } finally {
     updatingRegion.value = false
   }
@@ -719,8 +840,15 @@ const applyRegionOrPvzUpdate = async (regCode, customDest, pvzAddress) => {
 const changePeriod = async (days) => {
   periodDays.value = days
   const pid = route.params.id
+  const pvzParams = overridePvz.value
+    ? {
+        region_code: overridePvz.value.region_code,
+        custom_dest: overridePvz.value.custom_dest ?? undefined,
+        pvz_address: overridePvz.value.pvz_address || undefined,
+      }
+    : {}
   const [basicRes, histRes] = await Promise.all([
-    api.get(`/analytics/${pid}/basic`, { params: { days } }),
+    api.get(`/analytics/${pid}/basic`, { params: { days, ...pvzParams } }),
     api.get(`/analytics/${pid}/history`, { params: { days } }),
   ])
   analytics.value = basicRes.data
@@ -769,11 +897,13 @@ const loadAlternatives = async () => {
   loadingAlt.value = true
   try {
     const res = await api.get(`/analytics/${route.params.id}/alternatives`, {
-      params: {
-        region_code: selectedRegion.value || product.value?.region_code,
-        custom_dest: product.value?.wb_dest || (localStorage.getItem('pulseprice_pvz_dest') ? Number(localStorage.getItem('pulseprice_pvz_dest')) : undefined),
-        pvz_address: product.value?.pvz_label || localStorage.getItem('pulseprice_pvz_address') || undefined,
-      },
+      params: overridePvz.value
+        ? {
+            region_code: overridePvz.value.region_code,
+            custom_dest: overridePvz.value.custom_dest ?? undefined,
+            pvz_address: overridePvz.value.pvz_address || undefined,
+          }
+        : {},
     })
     alternatives.value = Array.isArray(res.data.alternatives) ? res.data.alternatives : []
     altMessage.value = res.data.message || ''
@@ -789,6 +919,72 @@ const loadAlternatives = async () => {
   }
 }
 
+const isLongNote = (text) => {
+  const s = String(text || '')
+  return s.length > 120 || s.includes('\n')
+}
+
+const startEditNote = () => {
+  noteDraft.value = product.value?.custom_note || ''
+  noteError.value = ''
+  editingNote.value = true
+}
+
+const cancelEditNote = () => {
+  editingNote.value = false
+  noteError.value = ''
+}
+
+const saveProductNote = async () => {
+  if (!product.value) return
+  const errText = validateCustomNote(noteDraft.value)
+  if (errText) {
+    noteError.value = errText
+    toast.error(errText)
+    return
+  }
+  savingNote.value = true
+  try {
+    const cleanNote = noteDraft.value.trim()
+    await api.patch(`/products/tracked/${product.value.id}`, {
+      custom_note: cleanNote,
+    })
+    product.value = { ...product.value, custom_note: cleanNote || null }
+    editingNote.value = false
+    toast.success('Заметка к товару сохранена')
+  } catch (err) {
+    toast.error(extractApiError(err, 'Не удалось сохранить заметку'))
+  } finally {
+    savingNote.value = false
+  }
+}
+
+const trackCurrentProduct = async () => {
+  if (!product.value) return
+  trackingMainProduct.value = true
+  try {
+    const { data } = await api.post('/products/track', {
+      marketplace_code: product.value.marketplace_code || 'wb',
+      article: product.value.article,
+      region_code: selectedRegion.value || product.value.region_code || 'by_minsk',
+      custom_dest: product.value.wb_dest !== undefined ? product.value.wb_dest : undefined,
+      pvz_address: product.value.pvz_label || undefined,
+    })
+    product.value = {
+      ...product.value,
+      tracking_active: true,
+      tracking_id: data.tracking_id,
+      target_price: data.target_price,
+    }
+    await auth.fetchMe()
+    toast.success(`Товар «${product.value.title}» добавлен в отслеживание`)
+  } catch (err) {
+    toast.error(extractApiError(err, 'Не удалось добавить товар в отслеживание'))
+  } finally {
+    trackingMainProduct.value = false
+  }
+}
+
 const trackAnalogProduct = async (cand) => {
   if (!cand || !cand.article) return
   trackingAnalogArt.value = cand.article
@@ -796,16 +992,24 @@ const trackAnalogProduct = async (cand) => {
     const reg = cand.region_code || selectedRegion.value || product.value?.region_code || 'by_minsk'
     const dest = cand.wb_dest !== undefined ? cand.wb_dest : product.value?.wb_dest
     const addr = cand.pvz_label || product.value?.pvz_label
-    await api.post('/products/track', {
+    const { data } = await api.post('/products/track', {
       marketplace_code: cand.marketplace_code || 'wb',
       article: cand.article,
       region_code: reg,
       custom_dest: dest !== undefined ? dest : undefined,
       pvz_address: addr || undefined,
     })
-    await loadAlternatives()
+    cand.is_tracked_by_me = true
+    if (data?.product_id) {
+      cand.product_id = data.product_id
+      cand.candidate_id = data.product_id
+    }
+    await auth.fetchMe()
+    toast.success(`Аналог «${cand.title}» добавлен в отслеживание`)
   } catch (err) {
-    altError.value = err.response?.data?.detail || 'Не удалось добавить аналог в отслеживание'
+    const msg = extractApiError(err, 'Не удалось добавить аналог в отслеживание')
+    altError.value = msg
+    toast.error(msg)
   } finally {
     trackingAnalogArt.value = ''
   }
@@ -827,7 +1031,9 @@ const downloadExport = async (fmt) => {
     link.click()
     link.remove()
   } catch (err) {
-    exportError.value = err.response?.data?.detail || 'Экспорт данных доступен на тарифе PRO.'
+    const msg = extractApiError(err, 'Экспорт данных доступен на тарифе PRO.')
+    exportError.value = msg
+    toast.error(msg)
   }
 }
 
@@ -838,6 +1044,7 @@ watch(activeTab, (tab) => {
 
 watch(() => route.params.id, async () => {
   if (route.params.id) {
+    overridePvz.value = null
     await loadCoreData()
     if (activeTab.value === 'forecast') loadForecast()
     if (activeTab.value === 'alternatives') loadAlternatives()

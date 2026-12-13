@@ -1,6 +1,7 @@
 <template>
   <div class="min-h-screen flex bg-[#EAECEF] dark:bg-[#0B0E11] text-[#151922] dark:text-[#F3F4F6] transition-colors duration-200">
     <NavbarTerminal v-if="auth.isAuthenticated" />
+    <ToastContainer />
 
     <div class="flex-1 flex flex-col min-w-0">
       <header
@@ -100,6 +101,7 @@ import { Bell, Sun, Moon, LogOut, Crown } from 'lucide-vue-next'
 import { useAuthStore } from './stores/auth'
 import { useCurrency } from './composables/useCurrency'
 import NavbarTerminal from './components/NavbarTerminal.vue'
+import ToastContainer from './components/ToastContainer.vue'
 
 const auth = useAuthStore()
 const router = useRouter()

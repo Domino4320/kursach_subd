@@ -14,10 +14,11 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.redis_client import cache_get_json, cache_set_json
 from app.core.security import get_current_user, require_premium_user
-from app.db.models import PriceHistory, Product, ProductReviewsSummary, User
+from app.db.models import PriceHistory, Product, ProductReviewsSummary, User, UserTrackedProduct
 from app.db.session import get_db
 from app.services.export_service import AnalyticsExportGenerator
 from app.services.llm_analyzer import ReviewAIAnalyzer
+from app.services.pvz_price_service import get_product_price_for_zone, resolve_user_geo_zone
 from app.services.scraper import AntiBotMarketplaceScraper, _guess_wb_basket
 from app.services.wb_internal import (
     DEFAULT_GEO_CODE,
@@ -36,10 +37,19 @@ router = APIRouter(prefix="/analytics", tags=["Analytics, AI & Forecasting"])
 async def get_basic_price_analytics(
     product_id: int,
     days: int = Query(default=30, ge=7, le=365),
+    region_code: Optional[str] = Query(default=None),
+    custom_dest: Optional[int] = Query(default=None),
+    pvz_address: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
-    cache_key = f"product_analytics:{product_id}:{days}"
+    user_zone = resolve_user_geo_zone(
+        current_user,
+        region_code=region_code,
+        custom_dest=custom_dest,
+        pvz_address=pvz_address,
+    )
+    cache_key = f"product_analytics:{product_id}:{days}:{user_zone.wb_dest}"
     cached = await cache_get_json(cache_key)
     if cached:
         cached["from_redis_cache"] = True
@@ -53,17 +63,34 @@ async def get_basic_price_analytics(
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
 
+    prod_res = await db.execute(select(Product).where(Product.id == product_id))
+    product = prod_res.scalar_one_or_none()
+    if not product:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
+
+    pvz_snap, modified = await get_product_price_for_zone(db, product, user_zone)
+    if modified:
+        await db.commit()
+
+    base_price = float(row["current_price"] or 0)
+    pvz_cur = float(pvz_snap.get("current_price") or base_price)
+    scale = (pvz_cur / base_price) if (base_price > 0 and pvz_cur > 0 and abs(pvz_cur - base_price) > 0.01) else 1.0
+
     payload = {
         "product_id": row["product_id"],
         "period_days": row["period_days"],
         "data_points_count": int(row["data_points_count"]),
-        "current_price": float(row["current_price"]),
-        "original_price": float(row["original_price"]) if row["original_price"] is not None else None,
-        "min_price": float(row["min_price"]),
-        "max_price": float(row["max_price"]),
-        "avg_price": float(row["avg_price"]),
-        "median_price": float(row["median_price"]),
-        "std_deviation": float(row["std_deviation"]),
+        "current_price": round(pvz_cur, 2),
+        "original_price": (
+            float(pvz_snap["original_price"])
+            if pvz_snap.get("original_price") is not None
+            else (round(float(row["original_price"]) * scale, 2) if row["original_price"] is not None else None)
+        ),
+        "min_price": round(float(row["min_price"]) * scale, 2),
+        "max_price": round(float(row["max_price"]) * scale, 2),
+        "avg_price": round(float(row["avg_price"]) * scale, 2),
+        "median_price": round(float(row["median_price"]) * scale, 2),
+        "std_deviation": round(float(row["std_deviation"]) * scale, 2),
         "price_change_pct": float(row["price_change_pct"]),
         "is_fake_discount": bool(row["is_fake_discount"]),
         "real_discount_pct": float(row["real_discount_pct"]),
@@ -535,6 +562,53 @@ async def _fetch_wb_direct_analogs(
     return beneficial_results[:limit]
 
 
+async def _enrich_alternatives_tracking_status(
+    db: AsyncSession,
+    user_id: int,
+    alternatives: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    if not alternatives:
+        return alternatives
+
+    articles = [str(c.get("article")) for c in alternatives if c.get("article")]
+    article_to_pid: dict[str, int] = {}
+    if articles:
+        prod_rows = await db.execute(
+            select(Product.id, Product.article).where(Product.article.in_(articles))
+        )
+        for pid, art in prod_rows.all():
+            article_to_pid[str(art)] = pid
+
+    candidate_pids: set[int] = set(article_to_pid.values())
+    for c in alternatives:
+        pid = c.get("product_id") or c.get("candidate_id")
+        if pid is not None:
+            candidate_pids.add(int(pid))
+
+    tracked_pids: set[int] = set()
+    if candidate_pids:
+        utp_rows = await db.execute(
+            select(UserTrackedProduct.product_id).where(
+                UserTrackedProduct.user_id == user_id,
+                UserTrackedProduct.is_active.is_(True),
+                UserTrackedProduct.product_id.in_(candidate_pids),
+            )
+        )
+        tracked_pids = set(utp_rows.scalars().all())
+
+    enriched: list[dict[str, Any]] = []
+    for c in alternatives:
+        item = dict(c)
+        pid = item.get("product_id") or item.get("candidate_id") or article_to_pid.get(str(item.get("article")))
+        if pid is not None:
+            pid = int(pid)
+            item["product_id"] = pid
+            item["candidate_id"] = pid
+        item["is_tracked_by_me"] = bool(pid is not None and pid in tracked_pids)
+        enriched.append(item)
+    return enriched
+
+
 @router.get("/{product_id}/alternatives")
 async def get_better_alternatives(
     product_id: int,
@@ -552,29 +626,11 @@ async def get_better_alternatives(
         raise HTTPException(status_code=404, detail="Товар не найден")
 
     prod_specs = product.specs_json or {}
-    eff_region = (
-        region_code
-        or prod_specs.get("region_code")
-        or (current_user.pvz_settings or {}).get("wb", {}).get("region_code")
-        or DEFAULT_GEO_CODE
-    )
-    if region_code and prod_specs.get("region_code") and region_code != prod_specs.get("region_code"):
-        eff_dest = custom_dest
-        eff_pvz = pvz_address
-    else:
-        eff_dest = custom_dest if custom_dest is not None else prod_specs.get("wb_dest")
-        if eff_dest is None:
-            eff_dest = (current_user.pvz_settings or {}).get("wb", {}).get("custom_dest")
-        eff_pvz = (
-            pvz_address
-            or prod_specs.get("pvz_label")
-            or (current_user.pvz_settings or {}).get("wb", {}).get("pvz_address")
-        )
-
-    geo_zone = resolve_geo_zone(
-        region_code=eff_region,
-        custom_dest=eff_dest,
-        pvz_address=eff_pvz,
+    geo_zone = resolve_user_geo_zone(
+        current_user,
+        region_code=region_code,
+        custom_dest=custom_dest,
+        pvz_address=pvz_address,
     )
 
     cache_key = f"product_alternatives:{product_id}:{geo_zone.code}:{geo_zone.wb_dest}:{limit}"
@@ -582,6 +638,9 @@ async def get_better_alternatives(
         cached = await cache_get_json(cache_key)
         if cached:
             cached["from_redis_cache"] = True
+            cached["alternatives"] = await _enrich_alternatives_tracking_status(
+                db, current_user.id, cached.get("alternatives") or []
+            )
             return cached
 
     raw_cur_price = float(product.current_price or 0)
@@ -769,7 +828,12 @@ async def get_better_alternatives(
         "message": f"Найдено предложений: {len(candidates[:limit])} для ПВЗ {geo_zone.pvz_label}",
     }
     await cache_set_json(cache_key, result, ttl_seconds=86400)
-    return result
+    return {
+        **result,
+        "alternatives": await _enrich_alternatives_tracking_status(
+            db, current_user.id, result["alternatives"]
+        ),
+    }
 
 
 @router.post("/{product_id}/ai-reviews")

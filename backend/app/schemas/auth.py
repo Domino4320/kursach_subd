@@ -5,24 +5,57 @@ import re
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
+def _validate_password_rules(v: str) -> str:
+    if len(v) < 8:
+        raise ValueError("Пароль должен содержать минимум 8 символов")
+    if len(v) > 64:
+        raise ValueError("Пароль не должен превышать 64 символа")
+    if len(v.encode("utf-8")) > 72:
+        raise ValueError("Пароль слишком длинный (максимум 72 байта; сократите число символов кириллицы)")
+    if not re.search(r"[A-Za-zА-Яа-я]", v) or not re.search(r"\d", v):
+        raise ValueError("Пароль должен содержать как минимум буквы и цифры")
+    return v
+
+
 class RegisterRequest(BaseModel):
     email: EmailStr
-    full_name: str = Field(default="Пользователь", min_length=2, max_length=120)
-    password: str = Field(..., min_length=8, max_length=128)
+    full_name: str = Field(default="Пользователь", min_length=2, max_length=100)
+    password: str = Field(..., min_length=8, max_length=64)
+
+    @field_validator("email")
+    @classmethod
+    def validate_email_length(cls, v: EmailStr) -> EmailStr:
+        if len(str(v)) > 255:
+            raise ValueError("Электронная почта не должна превышать 255 символов")
+        return v
+
+    @field_validator("full_name")
+    @classmethod
+    def validate_full_name_clean(cls, v: str) -> str:
+        clean = v.strip()
+        if len(clean) < 2:
+            raise ValueError("Имя должно содержать минимум 2 символа")
+        if len(clean) > 100:
+            raise ValueError("Имя не должно превышать 100 символов")
+        return clean
 
     @field_validator("password")
     @classmethod
     def validate_password_strength(cls, v: str) -> str:
-        if len(v) < 8:
-            raise ValueError("Пароль должен содержать минимум 8 символов")
-        if not re.search(r"[A-Za-zА-Яа-я]", v) or not re.search(r"\d", v):
-            raise ValueError("Пароль должен содержать как минимум буквы и цифры")
-        return v
+        return _validate_password_rules(v)
 
 
 class VerifyEmailRequest(BaseModel):
     email: EmailStr
     code: str = Field(..., min_length=6, max_length=6)
+
+    @field_validator("code")
+    @classmethod
+    def validate_code_digits(cls, v: str) -> str:
+        clean = v.strip()
+        if not re.fullmatch(r"\d{6}", clean):
+            raise ValueError("Код подтверждения должен состоять из 6 цифр")
+        return clean
 
 
 class ResendVerificationRequest(BaseModel):
@@ -31,7 +64,48 @@ class ResendVerificationRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: str = Field(..., min_length=1, max_length=128)
+    password: str = Field(..., min_length=1, max_length=64)
+
+    @field_validator("email")
+    @classmethod
+    def validate_login_email_length(cls, v: EmailStr) -> EmailStr:
+        if len(str(v)) > 255:
+            raise ValueError("Электронная почта не должна превышать 255 символов")
+        return v
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=1, max_length=64)
+    new_password: str = Field(..., min_length=8, max_length=64)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password_strength(cls, v: str) -> str:
+        return _validate_password_rules(v)
+
+
+class ChangeEmailRequest(BaseModel):
+    new_email: EmailStr
+    current_password: str = Field(..., min_length=1, max_length=64)
+
+    @field_validator("new_email")
+    @classmethod
+    def validate_new_email_length(cls, v: EmailStr) -> EmailStr:
+        if len(str(v)) > 255:
+            raise ValueError("Электронная почта не должна превышать 255 символов")
+        return v
+
+
+class ChangeEmailConfirmRequest(BaseModel):
+    code: str = Field(..., min_length=6, max_length=6)
+
+    @field_validator("code")
+    @classmethod
+    def validate_email_change_code(cls, v: str) -> str:
+        clean = v.strip()
+        if not re.fullmatch(r"\d{6}", clean):
+            raise ValueError("Код подтверждения должен состоять из 6 цифр")
+        return clean
 
 
 class RefreshTokenRequest(BaseModel):

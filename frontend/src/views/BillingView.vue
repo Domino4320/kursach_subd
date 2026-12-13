@@ -6,7 +6,9 @@
           Тарифные планы и оплата
         </h1>
         <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Управляйте подпиской, расширяйте лимиты отслеживаемых товаров и просматривайте историю платежей
+          {{ auth.isAdmin
+            ? 'Параметры административного доступа и квоты отслеживания товаров'
+            : 'Управляйте подпиской, расширяйте лимиты отслеживаемых товаров и просматривайте историю платежей' }}
         </p>
       </div>
       <div class="flex flex-col sm:items-end gap-1">
@@ -19,26 +21,57 @@
               : 'bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300'"
           >
             <span class="w-2 h-2 rounded-full" :class="auth.isPremium ? 'bg-[#C59626] dark:bg-[#E5B94C]' : 'bg-slate-400'"></span>
-            {{ auth.isPremium ? 'PRO План активен' : 'Базовый план (Free)' }}
+            {{ auth.isAdmin ? 'Администратор' : (auth.isPremium ? 'PRO План активен' : 'Базовый план (Free)') }}
           </span>
         </div>
-        <div v-if="auth.isPremium && subExpiresFormatted" class="text-xs text-slate-500 dark:text-slate-400">
+        <div v-if="!auth.isAdmin && auth.isPremium && subExpiresFormatted" class="text-xs text-slate-500 dark:text-slate-400">
           Срок подписки: до <strong class="text-[#151922] dark:text-[#E5B94C]">{{ subExpiresFormatted }}</strong>
           <span v-if="subDaysLeft !== null"> (осталось {{ subDaysLeft }} дн.)</span>
         </div>
       </div>
     </div>
 
-    <div v-if="msg" class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800/60 text-emerald-700 dark:text-emerald-300 text-sm flex items-center justify-between">
-      <span>{{ msg }}</span>
-      <button @click="msg = ''" class="text-xs underline ml-4">Закрыть</button>
-    </div>
-    <div v-if="err" class="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/60 text-rose-700 dark:text-rose-300 text-sm flex items-center justify-between">
-      <span>{{ err }}</span>
-      <button @click="err = ''" class="text-xs underline ml-4">Закрыть</button>
+    <div v-if="auth.isAdmin" class="saas-card p-6 sm:p-8 border-2 border-[#C59626]/50 dark:border-[#E5B94C]/40 space-y-5">
+      <div class="flex flex-wrap items-start justify-between gap-4">
+        <div>
+          <h2 class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white">
+            Учётная запись администратора
+          </h2>
+          <p class="mt-1.5 text-sm text-slate-600 dark:text-slate-300 max-w-2xl">
+            Для учётной записи администратора доступны все возможности тарифа PRO — оплата подписки не требуется.
+          </p>
+        </div>
+      </div>
+
+      <ul class="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm text-slate-700 dark:text-slate-200 pt-2">
+        <li class="flex items-center gap-2.5">
+          <svg class="w-5 h-5 text-emerald-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+          </svg>
+          <span>Отслеживание до <strong>{{ maxLimit }} товаров</strong> одновременно</span>
+        </li>
+        <li class="flex items-center gap-2.5">
+          <svg class="w-5 h-5 text-emerald-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+          </svg>
+          <span>ИИ-анализ отзывов и сводка плюсов/минусов</span>
+        </li>
+        <li class="flex items-center gap-2.5">
+          <svg class="w-5 h-5 text-emerald-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+          </svg>
+          <span>Математический прогноз цен на 7 дней и подбор аналогов</span>
+        </li>
+        <li class="flex items-center gap-2.5">
+          <svg class="w-5 h-5 text-emerald-500 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M5 13l4 4L19 7" />
+          </svg>
+          <span>Полная выгрузка истории цен в <strong>CSV, JSON и PDF</strong></span>
+        </li>
+      </ul>
     </div>
 
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+    <div v-else class="grid grid-cols-1 lg:grid-cols-2 gap-6">
       <div class="saas-card p-6 sm:p-8 flex flex-col justify-between relative overflow-hidden">
         <div>
           <div class="flex items-center justify-between">
@@ -160,11 +193,20 @@
           </div>
 
           <button
+            v-if="!auth.isPremium"
             @click="startCheckout"
             :disabled="loadingCheckout"
             class="btn-primary w-full py-3"
           >
-            {{ loadingCheckout ? 'Переход к оплате...' : (auth.isPremium ? `Продлить PRO еще на 30 дней (${formatPrice(490)})` : `Подключить PRO за ${formatPrice(490)}`) }}
+            {{ loadingCheckout ? 'Переход к оплате...' : `Подключить PRO за ${formatPrice(490)}` }}
+          </button>
+
+          <button
+            v-else
+            disabled
+            class="w-full py-2.5 px-4 rounded-xl text-sm font-semibold bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 cursor-default"
+          >
+            Подписка PRO активна
           </button>
 
           <button
@@ -178,11 +220,21 @@
 
           <div
             v-else-if="auth.isPremium && auth.user?.subscription_auto_renew === false"
-            class="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300"
+            class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-800 dark:text-amber-300 space-y-3"
           >
-            Автопродление отключено — оплата за следующий месяц списываться не будет. Доступ к тарифу PRO действует
-            <span v-if="subExpiresFormatted">до <strong>{{ subExpiresFormatted }}</strong></span>
-            <span v-else>до конца оплаченного периода</span>.
+            <div>
+              Автопродление отключено — оплата за следующий месяц списываться не будет. Доступ к тарифу PRO действует
+              <span v-if="subExpiresFormatted">до <strong>{{ subExpiresFormatted }}</strong></span>
+              <span v-else>до конца оплаченного периода</span>.
+            </div>
+            <button
+              type="button"
+              @click="resumeSubscription"
+              :disabled="resumingSub"
+              class="w-full py-2 px-3 rounded-xl font-semibold text-xs bg-emerald-600 hover:bg-emerald-700 text-white transition-colors disabled:opacity-50"
+            >
+              {{ resumingSub ? 'Включение автопродления...' : 'Возобновить автопродление подписки' }}
+            </button>
           </div>
         </div>
       </div>
@@ -208,7 +260,7 @@
       </div>
     </div>
 
-    <div class="saas-card overflow-hidden">
+    <div v-if="!auth.isAdmin" class="saas-card overflow-hidden">
       <div class="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex items-center justify-between">
         <div>
           <h3 class="text-base font-semibold text-slate-900 dark:text-white">История операций</h3>
@@ -256,18 +308,30 @@
                 <span v-else-if="tx.status === 'pending'" class="badge-warning">
                   Ожидает оплаты
                 </span>
+                <span v-else-if="tx.status === 'cancelled'" class="badge-danger">
+                  Отменён
+                </span>
                 <span v-else class="badge-danger">
-                  Отменен
+                  Отклонён
                 </span>
               </td>
               <td class="py-3.5 px-6 text-right">
-                <router-link
-                  v-if="tx.status === 'pending'"
-                  :to="`/app/checkout/${tx.external_payment_id}?amount=${tx.amount}`"
-                  class="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
-                >
-                  Перейти к оплате →
-                </router-link>
+                <div v-if="tx.status === 'pending'" class="inline-flex items-center gap-3">
+                  <router-link
+                    :to="`/app/checkout/${tx.external_payment_id}?amount=${tx.amount}`"
+                    class="text-xs font-semibold text-indigo-600 dark:text-indigo-400 hover:underline whitespace-nowrap"
+                  >
+                    Перейти к оплате →
+                  </router-link>
+                  <button
+                    type="button"
+                    @click="cancelPendingPayment(tx)"
+                    :disabled="cancellingPayId === tx.external_payment_id"
+                    class="text-xs font-medium text-rose-600 dark:text-rose-400 hover:underline disabled:opacity-50"
+                  >
+                    {{ cancellingPayId === tx.external_payment_id ? 'Отмена...' : 'Отменить' }}
+                  </button>
+                </div>
                 <span v-else class="text-xs text-slate-400">—</span>
               </td>
             </tr>
@@ -283,17 +347,20 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
 import { useCurrency } from '../composables/useCurrency'
+import { useToast } from '../composables/useToast'
+import { extractApiError } from '../utils/validation'
 import api from '../api/client'
 
 const auth = useAuthStore()
 const { formatPrice } = useCurrency()
 const router = useRouter()
+const toast = useToast()
 
 const payments = ref([])
 const loadingCheckout = ref(false)
 const cancellingSub = ref(false)
-const msg = ref('')
-const err = ref('')
+const resumingSub = ref(false)
+const cancellingPayId = ref('')
 
 const trackedCount = computed(() => auth.user?.tracked_count || 0)
 const maxLimit = computed(() => auth.user?.role?.max_tracked_products || 5)
@@ -327,6 +394,7 @@ function formatDate(val) {
 }
 
 async function loadHistory() {
+  if (auth.isAdmin) return
   try {
     const payRes = await api.get('/payments/my-history')
     payments.value = payRes.data || []
@@ -337,7 +405,6 @@ async function loadHistory() {
 
 async function startCheckout() {
   loadingCheckout.value = true
-  err.value = ''
   try {
     const { data } = await api.post('/payments/checkout', {
       plan_code: 'premium',
@@ -345,26 +412,52 @@ async function startCheckout() {
     })
     router.push(`/app/checkout/${data.external_payment_id}?amount=${data.amount}`)
   } catch (e) {
-    err.value = e.response?.data?.detail || 'Не удалось создать счет на оплату'
+    toast.error(extractApiError(e, 'Не удалось создать счет на оплату'))
   } finally {
     loadingCheckout.value = false
+  }
+}
+
+async function cancelPendingPayment(tx) {
+  if (!tx?.external_payment_id) return
+  cancellingPayId.value = tx.external_payment_id
+  try {
+    const { data } = await api.post(`/payments/session/${tx.external_payment_id}/cancel`)
+    toast.success(data.message || 'Счёт отменён')
+    await loadHistory()
+  } catch (e) {
+    toast.error(extractApiError(e, 'Не удалось отменить счёт'))
+  } finally {
+    cancellingPayId.value = ''
   }
 }
 
 async function cancelSubscription() {
   if (!confirm('Отключить автопродление подписки PRO на следующий месяц? Доступ ко всем функциям PRO сохранится до конца оплаченного периода.')) return
   cancellingSub.value = true
-  err.value = ''
-  msg.value = ''
   try {
     const { data } = await api.post('/payments/cancel-subscription')
-    msg.value = data.message || 'Подписка успешно отменена'
+    toast.success(data.message || 'Автопродление отключено')
     await auth.fetchMe()
     await loadHistory()
   } catch (e) {
-    err.value = e.response?.data?.detail || 'Не удалось отменить подписку'
+    toast.error(extractApiError(e, 'Не удалось отключить автопродление'))
   } finally {
     cancellingSub.value = false
+  }
+}
+
+async function resumeSubscription() {
+  resumingSub.value = true
+  try {
+    const { data } = await api.post('/payments/resume-subscription')
+    toast.success(data.message || 'Автопродление подписки возобновлено')
+    await auth.fetchMe()
+    await loadHistory()
+  } catch (e) {
+    toast.error(extractApiError(e, 'Не удалось возобновить автопродление'))
+  } finally {
+    resumingSub.value = false
   }
 }
 

@@ -10,22 +10,39 @@
         </p>
       </div>
       <div class="flex items-center gap-2">
-        <button @click="loadAll" class="btn-secondary text-xs py-2 px-3.5">
-          Обновить данные
+        <button @click="refreshAllCatalog" :disabled="refreshProgress.active" class="btn-secondary text-xs py-2 px-3.5">
+          <RefreshCw class="w-3.5 h-3.5" :class="refreshProgress.active ? 'animate-spin' : ''" />
+          <span>
+            {{ refreshProgress.active
+              ? `Обновление (${refreshProgress.current}/${refreshProgress.total})...`
+              : 'Обновить данные' }}
+          </span>
         </button>
-        <button @click="runMaintenance" :disabled="runningMaint" class="btn-primary text-xs py-2 px-4">
+        <button @click="runMaintenance" :disabled="runningMaint || refreshProgress.active" class="btn-primary text-xs py-2 px-4">
           {{ runningMaint ? 'Выполнение...' : 'Оптимизация каталога' }}
         </button>
       </div>
     </div>
 
-    <div v-if="msg" class="p-4 rounded-xl bg-emerald-50 dark:bg-emerald-950/50 border border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300 text-sm flex items-center justify-between">
-      <span>{{ msg }}</span>
-      <button @click="msg = ''" class="text-xs underline ml-4">Закрыть</button>
-    </div>
-    <div v-if="err" class="p-4 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800 text-rose-700 dark:text-rose-300 text-sm flex items-center justify-between">
-      <span>{{ err }}</span>
-      <button @click="err = ''" class="text-xs underline ml-4">Закрыть</button>
+    <div
+      v-if="refreshProgress.active"
+      class="saas-card p-4 border-indigo-200 dark:border-indigo-800/70 space-y-2.5"
+    >
+      <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div class="font-semibold text-slate-800 dark:text-slate-100">
+          Обновление каталога: {{ refreshProgress.current }} из {{ refreshProgress.total }}
+          ({{ refreshProgress.total ? Math.round((refreshProgress.current / refreshProgress.total) * 100) : 0 }}%)
+        </div>
+        <div class="text-slate-500 dark:text-slate-400 truncate max-w-md">
+          Текущий товар: <strong class="text-slate-700 dark:text-slate-200">{{ refreshProgress.currentTitle || 'Подготовка...' }}</strong>
+        </div>
+      </div>
+      <div class="w-full h-2 rounded-full bg-slate-200 dark:bg-slate-800 overflow-hidden">
+        <div
+          class="h-full rounded-full bg-gradient-to-r from-indigo-500 to-[#E5B94C] transition-all duration-300"
+          :style="{ width: `${refreshProgress.total ? Math.round((refreshProgress.current / refreshProgress.total) * 100) : 0}%` }"
+        ></div>
+      </div>
     </div>
 
     <div v-if="finance" class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -90,6 +107,7 @@
         <input
           v-model="userSearch"
           type="text"
+          maxlength="120"
           placeholder="Поиск по email или имени..."
           class="input-field max-w-xs text-xs py-1.5"
         />
@@ -313,25 +331,33 @@
 
         <div v-if="adminModal.mode === 'subscription' && adminModal.planCode === 'premium'">
           <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-            Срок действия подписки (дней)
+            Срок действия подписки (от 1 до 365 дней)
           </label>
           <input
             v-model.number="adminModal.durationDays"
             type="number"
             min="1"
-            max="3650"
+            max="365"
             class="input-field text-sm"
           />
         </div>
 
         <div>
-          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-            {{ adminModal.mode === 'block' ? 'Причина блокировки' : 'Комментарий / причина изменения тарифа' }}
-          </label>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300">
+              {{ adminModal.mode === 'block' ? 'Причина блокировки' : 'Комментарий / причина изменения тарифа' }}
+            </label>
+            <span
+              class="text-[11px] font-mono"
+              :class="(adminModal.reason || '').length > FIELD_LIMITS.adminReason.max ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-400'"
+            >
+              {{ (adminModal.reason || '').length }} / {{ FIELD_LIMITS.adminReason.max }}
+            </span>
+          </div>
           <textarea
-            v-model.trim="adminModal.reason"
+            v-model="adminModal.reason"
             rows="3"
-            maxlength="500"
+            maxlength="550"
             :placeholder="adminModal.placeholder"
             class="input-field text-sm resize-none"
           />
@@ -356,11 +382,15 @@
 </template>
 
 <script setup>
-import { ref, computed, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { RefreshCw } from 'lucide-vue-next'
 import api from '../api/client'
 import { useCurrency } from '../composables/useCurrency'
+import { useToast } from '../composables/useToast'
+import { FIELD_LIMITS, extractApiError } from '../utils/validation'
 
 const { formatPrice: formatRub } = useCurrency()
+const toast = useToast()
 
 const tabs = [
   { id: 'users', label: 'Пользователи' },
@@ -379,8 +409,14 @@ const catalogProducts = ref([])
 
 const runningMaint = ref(false)
 const rescrapingId = ref(null)
-const msg = ref('')
-const err = ref('')
+const refreshProgress = reactive({
+  active: false,
+  current: 0,
+  total: 0,
+  updated: 0,
+  failed: 0,
+  currentTitle: '',
+})
 
 const filteredUsers = computed(() => {
   const q = userSearch.value.trim().toLowerCase()
@@ -418,7 +454,55 @@ async function loadAll() {
     auditLogs.value = aRes.data || []
     catalogProducts.value = cRes.data || []
   } catch (e) {
-    err.value = e.response?.data?.detail || 'Ошибка загрузки данных администратора'
+    toast.error(extractApiError(e, 'Ошибка загрузки данных администратора'))
+  }
+}
+
+async function refreshAllCatalog() {
+  if (refreshProgress.active) return
+  refreshProgress.active = true
+  refreshProgress.current = 0
+  refreshProgress.total = 0
+  refreshProgress.updated = 0
+  refreshProgress.failed = 0
+  refreshProgress.currentTitle = 'Загрузка списка каталога...'
+
+  try {
+    await loadAll()
+    const items = [...catalogProducts.value]
+    if (items.length === 0) {
+      toast.info('Данные панели обновлены. В каталоге пока нет товаров.')
+      return
+    }
+    refreshProgress.total = items.length
+
+    for (const p of items) {
+      refreshProgress.currentTitle = p.title || `#${p.article}`
+      try {
+        await api.post(
+          '/admin/force-reparse',
+          { product_id: p.id, simulate_price_drop_pct: 0 },
+          { timeout: 60000 }
+        )
+        refreshProgress.updated++
+      } catch {
+        refreshProgress.failed++
+      } finally {
+        refreshProgress.current++
+      }
+    }
+
+    await loadAll()
+    if (refreshProgress.failed === 0) {
+      toast.success(`Каталог обновлён: обработано ${refreshProgress.updated} из ${refreshProgress.total} товаров.`)
+    } else {
+      toast.warning(`Обновлено ${refreshProgress.updated} из ${refreshProgress.total} товаров (ошибок: ${refreshProgress.failed}).`)
+    }
+  } catch (e) {
+    toast.error(extractApiError(e, 'Не удалось обновить каталог'))
+  } finally {
+    refreshProgress.active = false
+    refreshProgress.currentTitle = ''
   }
 }
 
@@ -486,33 +570,43 @@ async function submitUserBlock(u, action, reason) {
       reason: reason || 'Решение администратора',
     })
     await loadAll()
-    msg.value = `Статус пользователя ${u.email} обновлен`
+    toast.success(`Статус пользователя ${u.email} обновлен`)
   } catch (e) {
-    err.value = e.response?.data?.detail || 'Не удалось изменить статус пользователя'
+    toast.error(extractApiError(e, 'Не удалось изменить статус пользователя'))
   }
 }
 
 async function confirmAdminModal() {
   const m = adminModal.value
   if (!m.user) return
+  if (m.mode === 'subscription' && m.planCode === 'premium') {
+    const days = Number(m.durationDays)
+    if (!Number.isFinite(days) || days < FIELD_LIMITS.adminDurationDays.min || days > FIELD_LIMITS.adminDurationDays.max) {
+      toast.error(`Срок действия подписки должен быть от ${FIELD_LIMITS.adminDurationDays.min} до ${FIELD_LIMITS.adminDurationDays.max} дней`)
+      return
+    }
+  }
+  if ((m.reason || '').trim().length > FIELD_LIMITS.adminReason.max) {
+    toast.error(`Комментарий не должен превышать ${FIELD_LIMITS.adminReason.max} символов`)
+    return
+  }
   m.submitting = true
-  err.value = ''
   try {
     if (m.mode === 'block') {
-      await submitUserBlock(m.user, 'block', m.reason || 'Решение администратора')
+      await submitUserBlock(m.user, 'block', (m.reason || '').trim() || 'Решение администратора')
     } else {
       await api.post(`/admin/users/${m.user.id}/subscription`, {
         plan_code: m.planCode,
-        duration_days: m.planCode === 'premium' ? Math.max(1, Number(m.durationDays) || 30) : 0,
-        reason: m.reason || 'Изменение тарифа через панель администратора',
+        duration_days: m.planCode === 'premium' ? Math.max(1, Number(m.durationDays) || 30) : 1,
+        reason: (m.reason || '').trim() || 'Изменение тарифа через панель администратора',
       })
       await loadAll()
-      msg.value = `Тариф пользователя ${m.user.email} изменен`
+      toast.success(`Тариф пользователя ${m.user.email} изменен`)
     }
     m.open = false
     m.user = null
   } catch (e) {
-    err.value = e.response?.data?.detail || 'Не удалось выполнить действие'
+    toast.error(extractApiError(e, 'Не удалось выполнить действие'))
   } finally {
     m.submitting = false
   }
@@ -520,19 +614,20 @@ async function confirmAdminModal() {
 
 async function rescrapeProduct(productId) {
   rescrapingId.value = productId
-  err.value = ''
   try {
     const { data } = await api.post('/admin/force-reparse', {
       product_id: productId,
       simulate_price_drop_pct: 0,
     })
     const first = data.reparsed_products?.[0]
-    msg.value = first
-      ? `Товар «${first.title}» обновлен: актуальная цена ${formatRub(first.new_price)}`
-      : 'Данные товара обновлены'
+    toast.success(
+      first
+        ? `Товар «${first.title}» обновлен: актуальная цена ${formatRub(first.new_price)}`
+        : 'Данные товара обновлены'
+    )
     await loadAll()
   } catch (e) {
-    err.value = e.response?.data?.detail || 'Ошибка при обновлении товара'
+    toast.error(extractApiError(e, 'Ошибка при обновлении товара'))
   } finally {
     rescrapingId.value = null
   }
@@ -542,10 +637,10 @@ async function runMaintenance() {
   runningMaint.value = true
   try {
     await api.post('/admin/optimize-catalog')
-    msg.value = 'Оптимизация каталога и архивация неактивных товаров успешно выполнены'
+    toast.success('Оптимизация каталога и архивация неактивных товаров успешно выполнены')
     await loadAll()
   } catch (e) {
-    err.value = e.response?.data?.detail || 'Ошибка обслуживания БД'
+    toast.error(extractApiError(e, 'Ошибка обслуживания БД'))
   } finally {
     runningMaint.value = false
   }

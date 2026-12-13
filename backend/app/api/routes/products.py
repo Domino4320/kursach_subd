@@ -28,6 +28,11 @@ from app.schemas.products import (
     TrackProductRequest,
     UpdateTrackingRequest,
 )
+from app.services.pvz_price_service import (
+    get_product_price_for_zone,
+    get_pvz_prices_for_products,
+    resolve_user_geo_zone,
+)
 from app.services.scraper import (
     AntiBotMarketplaceScraper,
     parse_marketplace_input,
@@ -60,13 +65,22 @@ def _extract_geo_info(specs: Optional[dict[str, Any]]) -> dict[str, Any]:
     }
 
 
-def _orm_to_tracked_item(utp: UserTrackedProduct) -> TrackedProductItemOut:
+def _orm_to_tracked_item(
+    utp: UserTrackedProduct,
+    pvz_override: Optional[dict[str, Any]] = None,
+) -> TrackedProductItemOut:
     p = utp.product
     mp = p.marketplace
     cat = p.category
-    curr_p = float(p.current_price)
-    targ_p = float(utp.target_price)
     geo = _extract_geo_info(p.specs_json)
+    curr_p = float(pvz_override["current_price"]) if pvz_override and pvz_override.get("current_price") is not None else float(p.current_price)
+    orig_p = (
+        float(pvz_override["original_price"])
+        if pvz_override and "original_price" in pvz_override and pvz_override["original_price"] is not None
+        else (float(p.original_price) if p.original_price is not None and not pvz_override else None)
+    )
+    in_stock_val = bool(pvz_override["in_stock"]) if pvz_override and "in_stock" in pvz_override else bool(p.in_stock)
+    targ_p = float(utp.target_price)
     return TrackedProductItemOut(
         tracking_id=utp.id,
         product_id=p.id,
@@ -79,11 +93,11 @@ def _orm_to_tracked_item(utp: UserTrackedProduct) -> TrackedProductItemOut:
         url=p.url,
         image_url=p.image_url,
         current_price=curr_p,
-        original_price=float(p.original_price) if p.original_price is not None else None,
+        original_price=orig_p,
         target_price=targ_p,
         diff_to_target_rub=round(curr_p - targ_p, 2),
         is_target_reached=(curr_p <= targ_p),
-        in_stock=bool(p.in_stock),
+        in_stock=in_stock_val,
         rating=float(p.rating),
         reviews_count=int(p.reviews_count),
         is_fake_discount=bool(p.is_fake_discount),
@@ -96,12 +110,12 @@ def _orm_to_tracked_item(utp: UserTrackedProduct) -> TrackedProductItemOut:
         notify_on_restock=bool(utp.notify_on_restock),
         notify_on_any_drop=bool(utp.notify_on_any_drop),
         custom_note=utp.custom_note,
-        region_code=geo["region_code"],
-        pvz_label=geo["pvz_label"],
-        delivery_city=geo["delivery_city"],
-        delivery_country=geo["delivery_country"],
-        wb_dest=geo["wb_dest"],
-        currency_prices=geo["currency_prices"],
+        region_code=(pvz_override or geo).get("region_code") or geo["region_code"],
+        pvz_label=(pvz_override or geo).get("pvz_label") or geo["pvz_label"],
+        delivery_city=(pvz_override or geo).get("delivery_city") or geo["delivery_city"],
+        delivery_country=(pvz_override or geo).get("delivery_country") or geo["delivery_country"],
+        wb_dest=(pvz_override or geo).get("wb_dest") if (pvz_override or geo).get("wb_dest") is not None else geo["wb_dest"],
+        currency_prices=pvz_override.get("currency_prices") if pvz_override else geo["currency_prices"],
         last_parsed_at=p.last_parsed_at,
         tracked_since=utp.created_at,
     )
@@ -166,14 +180,15 @@ async def add_product_to_tracking(
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
-    user_mp_pvz = (current_user.pvz_settings or {}).get(mp_code) or {}
-    effective_region_code = payload.region_code or user_mp_pvz.get("region_code") or DEFAULT_GEO_CODE
-    effective_custom_dest = (
-        payload.custom_dest if payload.custom_dest is not None else user_mp_pvz.get("custom_dest")
+    requested_geo = resolve_user_geo_zone(
+        current_user,
+        region_code=payload.region_code,
+        custom_dest=payload.custom_dest,
+        pvz_address=payload.pvz_address,
     )
-    effective_pvz_address = (
-        payload.pvz_address if payload.pvz_address is not None else user_mp_pvz.get("pvz_address")
-    ) or None
+    effective_region_code = requested_geo.code
+    effective_custom_dest = requested_geo.wb_dest
+    effective_pvz_address = requested_geo.pvz_label
 
     cnt_res = await db.execute(
         select(func.count(UserTrackedProduct.id)).where(
@@ -203,11 +218,7 @@ async def add_product_to_tracking(
         )
     )
     product = prod_res.scalar_one_or_none()
-    requested_geo = resolve_geo_zone(
-        region_code=effective_region_code,
-        custom_dest=effective_custom_dest,
-        pvz_address=effective_pvz_address,
-    )
+    pvz_snap: Optional[dict[str, Any]] = None
 
     if not product:
         try:
@@ -252,6 +263,22 @@ async def add_product_to_tracking(
             db.add(category)
             await db.flush()
 
+        initial_specs = dict(scraped.specs or {})
+        initial_specs["pvz_prices"] = {
+            str(requested_geo.wb_dest): {
+                "current_price": float(scraped.current_price),
+                "original_price": float(scraped.original_price) if scraped.original_price is not None else None,
+                "in_stock": bool(scraped.in_stock),
+                "currency_prices": initial_specs.get("currency_prices"),
+                "region_code": requested_geo.code,
+                "pvz_label": requested_geo.pvz_label,
+                "delivery_city": requested_geo.city,
+                "delivery_country": requested_geo.country,
+                "wb_dest": requested_geo.wb_dest,
+                "fetched_at": datetime.now(timezone.utc).isoformat(),
+            }
+        }
+
         product = Product(
             marketplace_id=marketplace.id,
             category_id=category.id,
@@ -265,7 +292,7 @@ async def add_product_to_tracking(
             in_stock=scraped.in_stock,
             rating=scraped.rating,
             reviews_count=scraped.reviews_count,
-            specs_json=scraped.specs,
+            specs_json=initial_specs,
             status="active",
             last_parsed_at=datetime.now(timezone.utc),
         )
@@ -321,22 +348,13 @@ async def add_product_to_tracking(
             },
         )
     else:
-        current_specs = dict(product.specs_json or {})
-        existing_dest = current_specs.get("wb_dest")
-        existing_pvz = current_specs.get("pvz_label")
-        effective_hint_price = payload.initial_price
-
-        if (
-            product.status in ("inactive", "archived")
-            or existing_dest != requested_geo.wb_dest
-            or (effective_pvz_address and existing_pvz != effective_pvz_address)
-        ):
+        if product.status in ("inactive", "archived"):
             try:
                 scraped = await AntiBotMarketplaceScraper.scrape_product(
                     mp_code,
                     article,
                     source_url=resolved_input_url or product.url,
-                    hint_price=effective_hint_price,
+                    hint_price=payload.initial_price,
                     fallback_title=product.title,
                     region_code=effective_region_code,
                     custom_dest=effective_custom_dest,
@@ -371,10 +389,13 @@ async def add_product_to_tracking(
             except Exception:
                 pass
 
+        pvz_snap, _ = await get_product_price_for_zone(db, product, requested_geo)
+
+    base_price_for_target = float(pvz_snap["current_price"]) if pvz_snap and pvz_snap.get("current_price") else float(product.current_price)
     target_price_dec = (
         Decimal(str(round(payload.target_price, 2)))
         if payload.target_price is not None and payload.target_price > 0
-        else Decimal(str(round(float(product.current_price) * 0.93, -1)))
+        else Decimal(str(round(base_price_for_target * 0.93, -1)))
     )
 
     existing_link_res = await db.execute(
@@ -414,7 +435,7 @@ async def add_product_to_tracking(
             detail=f"Превышен лимит отслеживаемых товаров для вашего тарифа ({str(exc.orig)})",
         )
 
-    return _orm_to_tracked_item(link)
+    return _orm_to_tracked_item(link, pvz_override=pvz_snap)
 
 
 @router.post("/{product_id}/region")
@@ -425,70 +446,43 @@ async def change_product_delivery_region(
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
     """
-    Меняет ПВЗ / город доставки для товара и немедленно пересчитывает живую цену
-    через внутренний API маркетплейса с новым параметром dest.
+    Пересчитывает живую цену товара для выбранного пользователем ПВЗ / города доставки,
+    не перезаписывая базовый ПВЗ других пользователей.
     """
     prod_res = await db.execute(select(Product).where(Product.id == product_id))
     product = prod_res.scalar_one_or_none()
     if not product:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
 
-    scraped = await AntiBotMarketplaceScraper.scrape_product(
-        product.marketplace.code,
-        product.article,
-        source_url=product.url,
-        hint_price=None,
-        fallback_title=product.title,
+    selected_zone = resolve_geo_zone(
         region_code=payload.region_code,
         custom_dest=payload.custom_dest,
         pvz_address=payload.pvz_address,
     )
-    if scraped.http_status != 200:
-        raise HTTPException(
-            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Не удалось обновить цену для выбранного ПВЗ. Попробуйте позже.",
-        )
-
-    product.specs_json = scraped.specs
-    product.rating = scraped.rating
-    product.reviews_count = scraped.reviews_count
-    if scraped.title and not scraped.title.startswith("Товар "):
-        product.title = scraped.title
-    if scraped.image_url and "placehold.co" not in scraped.image_url:
-        product.image_url = scraped.image_url
-
-    await db.execute(
-        text(
-            """
-            CALL sp_record_scraped_snapshot(
-                :p_product_id, :p_new_price, :p_original_price, :p_in_stock,
-                200, :p_response_time_ms, :p_user_agent, 'high_priority', NULL
-            )
-            """
-        ),
-        {
-            "p_product_id": product.id,
-            "p_new_price": scraped.current_price,
-            "p_original_price": scraped.original_price,
-            "p_in_stock": scraped.in_stock,
-            "p_response_time_ms": scraped.response_time_ms,
-            "p_user_agent": scraped.user_agent,
-        },
+    pvz_snap, modified = await get_product_price_for_zone(
+        db,
+        product,
+        selected_zone,
+        force_refresh=True,
     )
-    await db.commit()
-    await db.refresh(product)
+    if modified:
+        await db.commit()
 
     await cache_delete_pattern(f"product_analytics:{product.id}:*")
-    await cache_delete_pattern(f"product_history:{product.id}:*")
+    await cache_delete_pattern(f"product_alternatives:{product.id}:*")
 
-    geo = _extract_geo_info(product.specs_json)
     return {
         "status": "updated",
         "product_id": product.id,
-        "current_price": float(product.current_price),
-        "original_price": float(product.original_price) if product.original_price is not None else None,
-        "in_stock": bool(product.in_stock),
-        **geo,
+        "current_price": float(pvz_snap["current_price"]),
+        "original_price": float(pvz_snap["original_price"]) if pvz_snap.get("original_price") is not None else None,
+        "in_stock": bool(pvz_snap.get("in_stock", product.in_stock)),
+        "region_code": pvz_snap["region_code"],
+        "pvz_label": pvz_snap["pvz_label"],
+        "delivery_city": pvz_snap["delivery_city"],
+        "delivery_country": pvz_snap["delivery_country"],
+        "wb_dest": pvz_snap["wb_dest"],
+        "currency_prices": pvz_snap.get("currency_prices"),
     }
 
 
@@ -539,7 +533,9 @@ async def list_tracked_products(
         .offset((page - 1) * page_size)
     )
     links = rows_res.scalars().all()
-    items = [_orm_to_tracked_item(utp) for utp in links]
+    user_zone = resolve_user_geo_zone(current_user)
+    pvz_map = await get_pvz_prices_for_products(db, [utp.product for utp in links], user_zone)
+    items = [_orm_to_tracked_item(utp, pvz_override=pvz_map.get(utp.product_id)) for utp in links]
 
     return PaginatedTrackedListOut(
         items=items,
@@ -582,10 +578,20 @@ async def list_global_catalog(
         )
     )
     my_tracked_ids = set(my_tracked_res.scalars().all())
+    user_zone = resolve_user_geo_zone(current_user)
+    pvz_map = await get_pvz_prices_for_products(db, list(products), user_zone)
 
     out = []
     for p in products:
         geo = _extract_geo_info(p.specs_json)
+        pvz_snap = pvz_map.get(p.id)
+        curr_p = float(pvz_snap["current_price"]) if pvz_snap and pvz_snap.get("current_price") is not None else float(p.current_price)
+        orig_p = (
+            float(pvz_snap["original_price"])
+            if pvz_snap and "original_price" in pvz_snap and pvz_snap["original_price"] is not None
+            else (float(p.original_price) if p.original_price is not None and not pvz_snap else None)
+        )
+        in_stock_val = bool(pvz_snap["in_stock"]) if pvz_snap and "in_stock" in pvz_snap else p.in_stock
         out.append(
             {
                 "id": p.id,
@@ -594,9 +600,9 @@ async def list_global_catalog(
                 "brand": p.brand,
                 "url": p.url,
                 "image_url": p.image_url,
-                "current_price": float(p.current_price),
-                "original_price": float(p.original_price) if p.original_price is not None else None,
-                "in_stock": p.in_stock,
+                "current_price": curr_p,
+                "original_price": orig_p,
+                "in_stock": in_stock_val,
                 "rating": float(p.rating),
                 "reviews_count": p.reviews_count,
                 "is_fake_discount": p.is_fake_discount,
@@ -610,7 +616,12 @@ async def list_global_catalog(
                 "marketplace_name": p.marketplace.name,
                 "category_name": p.category.name if p.category else None,
                 "is_tracked_by_me": p.id in my_tracked_ids,
-                **geo,
+                "region_code": (pvz_snap or geo).get("region_code") or geo["region_code"],
+                "pvz_label": (pvz_snap or geo).get("pvz_label") or geo["pvz_label"],
+                "delivery_city": (pvz_snap or geo).get("delivery_city") or geo["delivery_city"],
+                "delivery_country": (pvz_snap or geo).get("delivery_country") or geo["delivery_country"],
+                "wb_dest": (pvz_snap or geo).get("wb_dest") if (pvz_snap or geo).get("wb_dest") is not None else geo["wb_dest"],
+                "currency_prices": pvz_snap.get("currency_prices") if pvz_snap else geo["currency_prices"],
             }
         )
     return out
@@ -619,6 +630,9 @@ async def list_global_catalog(
 @router.get("/{product_id}/detail")
 async def get_product_detail(
     product_id: int,
+    region_code: Optional[str] = Query(default=None),
+    custom_dest: Optional[int] = Query(default=None),
+    pvz_address: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict:
@@ -635,7 +649,20 @@ async def get_product_detail(
         )
     )
     utp = utp_res.scalar_one_or_none()
+    user_zone = resolve_user_geo_zone(
+        current_user,
+        region_code=region_code,
+        custom_dest=custom_dest,
+        pvz_address=pvz_address,
+    )
+    pvz_snap, modified = await get_product_price_for_zone(db, p, user_zone)
+    if modified:
+        await db.commit()
+
     geo = _extract_geo_info(p.specs_json)
+    curr_p = float(pvz_snap["current_price"]) if pvz_snap.get("current_price") is not None else float(p.current_price)
+    orig_p = float(pvz_snap["original_price"]) if pvz_snap.get("original_price") is not None else None
+    in_stock_val = bool(pvz_snap.get("in_stock", p.in_stock))
 
     return {
         "id": p.id,
@@ -644,9 +671,9 @@ async def get_product_detail(
         "brand": p.brand,
         "url": p.url,
         "image_url": p.image_url,
-        "current_price": float(p.current_price),
-        "original_price": float(p.original_price) if p.original_price is not None else None,
-        "in_stock": p.in_stock,
+        "current_price": curr_p,
+        "original_price": orig_p,
+        "in_stock": in_stock_val,
         "rating": float(p.rating),
         "reviews_count": p.reviews_count,
         "specs_json": p.specs_json,
@@ -666,7 +693,12 @@ async def get_product_detail(
         "notify_on_any_drop": utp.notify_on_any_drop if utp else False,
         "custom_note": utp.custom_note if utp else None,
         "tracking_active": bool(utp.is_active) if utp else False,
-        **geo,
+        "region_code": pvz_snap.get("region_code") or geo["region_code"],
+        "pvz_label": pvz_snap.get("pvz_label") or geo["pvz_label"],
+        "delivery_city": pvz_snap.get("delivery_city") or geo["delivery_city"],
+        "delivery_country": pvz_snap.get("delivery_country") or geo["delivery_country"],
+        "wb_dest": pvz_snap.get("wb_dest") if pvz_snap.get("wb_dest") is not None else geo["wb_dest"],
+        "currency_prices": pvz_snap.get("currency_prices"),
     }
 
 

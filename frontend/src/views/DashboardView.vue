@@ -111,30 +111,39 @@
         </div>
       </div>
 
-      <form @submit.prevent="handleAddProduct" class="space-y-3">
-        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-end">
+      <form @submit.prevent="handleAddProduct" novalidate class="space-y-3">
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
           <div v-if="inputMode === 'url'" class="md:col-span-8">
             <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
               Ссылка на товар Wildberries
             </label>
             <input
               v-model="trackForm.url"
+              @input="addFormErrors.source = ''"
               type="text"
-              required
+              maxlength="550"
               placeholder="https://www.wildberries.by/catalog/269960855/detail.aspx"
               class="input-field"
             />
+            <p v-if="addFormErrors.source" class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+              {{ addFormErrors.source }}
+            </p>
           </div>
 
           <div v-else class="md:col-span-8">
             <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Артикул Wildberries</label>
             <input
               v-model="trackForm.article"
+              @input="addFormErrors.source = ''"
               type="text"
-              required
+              inputmode="numeric"
+              maxlength="24"
               placeholder="Например: 269960855"
               class="input-field"
             />
+            <p v-if="addFormErrors.source" class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+              {{ addFormErrors.source }}
+            </p>
           </div>
 
           <div class="md:col-span-2">
@@ -143,32 +152,48 @@
             </label>
             <input
               v-model.number="trackForm.target_price"
+              @input="addFormErrors.targetPrice = ''"
               type="number"
               step="any"
               min="0.01"
               placeholder="Авто"
               class="input-field"
             />
+            <p v-if="addFormErrors.targetPrice" class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+              {{ addFormErrors.targetPrice }}
+            </p>
           </div>
 
-          <div class="md:col-span-2">
+          <div class="md:col-span-2 md:pt-6">
             <button type="submit" :disabled="adding" class="btn-primary w-full">
               {{ adding ? 'Загрузка...' : 'Отслеживать' }}
             </button>
           </div>
         </div>
 
-        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-center">
-          <div class="md:col-span-6">
-            <input
-              v-model.trim="trackForm.custom_note"
-              type="text"
-              maxlength="255"
-              placeholder="Заметка к товару (например: подарок на ДР)"
-              class="input-field !py-1.5 !text-xs"
-            />
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+          <div class="md:col-span-6 space-y-1">
+            <div class="flex items-center gap-2">
+              <input
+                v-model="trackForm.custom_note"
+                @input="addFormErrors.customNote = ''"
+                type="text"
+                maxlength="300"
+                placeholder="Заметка к товару (например: подарок на ДР)"
+                class="input-field !py-1.5 !text-xs flex-1"
+              />
+              <span
+                class="text-[11px] font-mono shrink-0"
+                :class="(trackForm.custom_note || '').length > FIELD_LIMITS.customNote.max ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-400'"
+              >
+                {{ (trackForm.custom_note || '').length }}/{{ FIELD_LIMITS.customNote.max }}
+              </span>
+            </div>
+            <p v-if="addFormErrors.customNote" class="text-[11px] text-rose-600 dark:text-rose-400">
+              {{ addFormErrors.customNote }}
+            </p>
           </div>
-          <div class="md:col-span-6 flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300">
+          <div class="md:col-span-6 flex flex-wrap items-center gap-4 text-xs text-slate-600 dark:text-slate-300 md:pt-1.5">
             <label class="inline-flex items-center gap-2 cursor-pointer select-none">
               <input
                 v-model="trackForm.notify_on_restock"
@@ -201,14 +226,6 @@
           </router-link>
         </div>
       </form>
-
-      <div
-        v-if="feedbackMsg"
-        :class="feedbackError ? 'bg-rose-50 dark:bg-rose-950/50 border-rose-200 dark:border-rose-800 text-rose-600 dark:text-rose-300' : 'bg-emerald-50 dark:bg-emerald-950/50 border-emerald-200 dark:border-emerald-800 text-emerald-700 dark:text-emerald-300'"
-        class="mt-4 p-3.5 rounded-xl border text-xs"
-      >
-        {{ feedbackMsg }}
-      </div>
     </div>
 
     <div class="flex flex-wrap items-center justify-between gap-4">
@@ -217,6 +234,7 @@
           v-model="searchQuery"
           @input="debouncedFetchTrackedProducts"
           type="text"
+          maxlength="120"
           placeholder="Поиск по названию, бренду или артикулу..."
           class="input-field max-w-xs !py-2"
         />
@@ -365,13 +383,30 @@
             </button>
           </div>
 
-          <input
-            v-model="editNotes[item.product_id]"
-            type="text"
-            maxlength="255"
-            placeholder="Заметка к товару..."
-            class="input-field !py-1.5 !text-xs"
-          />
+          <div class="space-y-1">
+            <textarea
+              v-model="editNotes[item.product_id]"
+              rows="2"
+              maxlength="300"
+              placeholder="Заметка к товару..."
+              class="input-field !py-1.5 !text-xs resize-none max-h-[54px] overflow-y-auto"
+            />
+            <div class="flex items-center justify-between gap-2">
+              <span
+                class="text-[10px] font-mono"
+                :class="(editNotes[item.product_id] || '').length > FIELD_LIMITS.customNote.max ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-400'"
+              >
+                {{ (editNotes[item.product_id] || '').length }} / {{ FIELD_LIMITS.customNote.max }}
+              </span>
+              <router-link
+                :to="`/app/product/${item.product_id}`"
+                class="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-[#B0841D] dark:hover:text-[#E5B94C] px-1.5 py-0.5 rounded-md hover:bg-slate-200/60 dark:hover:bg-slate-800 transition-colors"
+                title="Открыть полную заметку на карточке товара"
+              >
+                <MoreHorizontal class="w-3.5 h-3.5" />
+              </router-link>
+            </div>
+          </div>
 
           <div class="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] text-slate-600 dark:text-slate-300">
             <label class="inline-flex items-center gap-1.5 cursor-pointer select-none">
@@ -410,10 +445,21 @@
 import { useCurrency } from '../composables/useCurrency'
 const { currency, currencySymbol, formatPrice: formatRub, fromRub, toRub } = useCurrency()
 import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { MoreHorizontal } from 'lucide-vue-next'
 import api from '../api/client'
 import { useAuthStore } from '../stores/auth'
+import { useToast } from '../composables/useToast'
+import {
+  FIELD_LIMITS,
+  validateWbUrl,
+  validateArticle,
+  validateTargetPrice,
+  validateCustomNote,
+  extractApiError,
+} from '../utils/validation'
 
 const auth = useAuthStore()
+const toast = useToast()
 
 const inputMode = ref('url')
 const regionsList = ref([
@@ -447,6 +493,11 @@ const trackForm = reactive({
 const editNotes = reactive({})
 const editRestock = reactive({})
 const editAnyDrop = reactive({})
+const addFormErrors = reactive({
+  source: '',
+  targetPrice: '',
+  customNote: '',
+})
 
 const getSavedPvzFor = (mp) => {
   const userPvz = auth.user?.pvz_settings?.[mp]
@@ -457,20 +508,10 @@ const getSavedPvzFor = (mp) => {
       pvz_address: userPvz.pvz_address || undefined,
     }
   }
-  try {
-    const ls = JSON.parse(localStorage.getItem(`pulseprice_pvz_${mp}`) || 'null')
-    if (ls && ls.region_code) {
-      return {
-        region_code: ls.region_code,
-        custom_dest: ls.custom_dest ?? undefined,
-        pvz_address: ls.pvz_address || undefined,
-      }
-    }
-  } catch (_) {}
   return {
-    region_code: localStorage.getItem('pulseprice_region_code') || 'by_minsk',
-    custom_dest: localStorage.getItem('pulseprice_pvz_dest') ? Number(localStorage.getItem('pulseprice_pvz_dest')) : undefined,
-    pvz_address: localStorage.getItem('pulseprice_pvz_address') || undefined,
+    region_code: 'by_minsk',
+    custom_dest: undefined,
+    pvz_address: undefined,
   }
 }
 
@@ -484,8 +525,6 @@ const formatPvzDisplay = (mp) => {
 const currentWbPvzLabel = computed(() => formatPvzDisplay('wb'))
 
 const adding = ref(false)
-const feedbackMsg = ref('')
-const feedbackError = ref(false)
 
 const loading = ref(true)
 const trackedItems = ref([])
@@ -551,8 +590,18 @@ watch(currency, () => {
 })
 
 const handleAddProduct = async () => {
-  feedbackMsg.value = ''
-  feedbackError.value = false
+  addFormErrors.source =
+    inputMode.value === 'url'
+      ? validateWbUrl(trackForm.url)
+      : validateArticle(trackForm.article)
+  addFormErrors.targetPrice = validateTargetPrice(trackForm.target_price, { required: false })
+  addFormErrors.customNote = validateCustomNote(trackForm.custom_note)
+
+  if (addFormErrors.source || addFormErrors.targetPrice || addFormErrors.customNote) {
+    toast.error(addFormErrors.source || addFormErrors.targetPrice || addFormErrors.customNote)
+    return
+  }
+
   adding.value = true
   try {
     let normalizedUrl = (trackForm.url || '').trim()
@@ -562,6 +611,7 @@ const handleAddProduct = async () => {
     }
     const pvzCfg = getSavedPvzFor('wb')
     const targetRub = trackForm.target_price ? toRub(trackForm.target_price) : undefined
+    const cleanNote = (trackForm.custom_note || '').trim()
     const payload =
       inputMode.value === 'url'
         ? {
@@ -573,21 +623,21 @@ const handleAddProduct = async () => {
             target_price: targetRub || undefined,
             notify_on_restock: trackForm.notify_on_restock,
             notify_on_any_drop: trackForm.notify_on_any_drop,
-            custom_note: trackForm.custom_note || undefined,
+            custom_note: cleanNote || undefined,
           }
         : {
             marketplace_code: 'wb',
-            article: trackForm.article,
+            article: trackForm.article.trim(),
             region_code: pvzCfg.region_code,
             custom_dest: pvzCfg.custom_dest,
             pvz_address: pvzCfg.pvz_address,
             target_price: targetRub || undefined,
             notify_on_restock: trackForm.notify_on_restock,
             notify_on_any_drop: trackForm.notify_on_any_drop,
-            custom_note: trackForm.custom_note || undefined,
+            custom_note: cleanNote || undefined,
           }
     const res = await api.post('/products/track', payload)
-    feedbackMsg.value = `Товар «${res.data.title}» (арт. ${res.data.article}, ПВЗ: ${res.data.pvz_label || res.data.delivery_city || 'выбран'}) успешно добавлен в список отслеживания.`
+    toast.success(`Товар «${res.data.title}» (арт. ${res.data.article}) успешно добавлен в отслеживание.`)
     trackForm.url = ''
     trackForm.article = ''
     trackForm.target_price = null
@@ -598,8 +648,7 @@ const handleAddProduct = async () => {
     await fetchTrackedProducts()
     await auth.fetchMe()
   } catch (err) {
-    feedbackError.value = true
-    feedbackMsg.value = err.response?.data?.detail || 'Не удалось добавить товар'
+    toast.error(extractApiError(err, 'Не удалось добавить товар'))
   } finally {
     adding.value = false
   }
@@ -607,22 +656,33 @@ const handleAddProduct = async () => {
 
 const saveTargetPrice = async (item) => {
   const newTarget = editThresholds[item.product_id]
-  if (!newTarget || newTarget <= 0) return
+  const priceErr = validateTargetPrice(newTarget, { required: true })
+  if (priceErr) {
+    toast.error(priceErr)
+    return
+  }
+  const noteText = editNotes[item.product_id] || ''
+  const noteErr = validateCustomNote(noteText)
+  if (noteErr) {
+    toast.error(noteErr)
+    return
+  }
   const targetRub = toRub(newTarget)
-  if (!targetRub || targetRub <= 0) return
+  if (!targetRub || targetRub <= 0) {
+    toast.error('Укажите корректную желаемую цену')
+    return
+  }
   try {
     await api.patch(`/products/tracked/${item.product_id}`, {
       target_price: targetRub,
-      custom_note: (editNotes[item.product_id] || '').trim(),
+      custom_note: noteText.trim(),
       notify_on_restock: Boolean(editRestock[item.product_id]),
       notify_on_any_drop: Boolean(editAnyDrop[item.product_id]),
     })
-    feedbackError.value = false
-    feedbackMsg.value = `Параметры отслеживания для «${item.title}» сохранены.`
+    toast.success(`Параметры отслеживания для «${item.title}» сохранены.`)
     await fetchTrackedProducts()
   } catch (err) {
-    feedbackError.value = true
-    feedbackMsg.value = err.response?.data?.detail || 'Не удалось сохранить изменения'
+    toast.error(extractApiError(err, 'Не удалось сохранить изменения'))
   }
 }
 
@@ -632,11 +692,9 @@ const saveTrackingFlags = async (item) => {
       notify_on_restock: Boolean(editRestock[item.product_id]),
       notify_on_any_drop: Boolean(editAnyDrop[item.product_id]),
     })
-    feedbackError.value = false
-    feedbackMsg.value = `Настройки уведомлений для «${item.title}» обновлены.`
+    toast.success(`Настройки уведомлений для «${item.title}» обновлены.`)
   } catch (err) {
-    feedbackError.value = true
-    feedbackMsg.value = err.response?.data?.detail || 'Не удалось обновить настройки уведомлений'
+    toast.error(extractApiError(err, 'Не удалось обновить настройки уведомлений'))
     await fetchTrackedProducts()
   }
 }
@@ -644,17 +702,16 @@ const saveTrackingFlags = async (item) => {
 const deleteTracked = async (productId) => {
   try {
     await api.delete(`/products/tracked/${productId}`)
-    feedbackError.value = false
-    feedbackMsg.value = 'Товар удален из вашего списка отслеживания.'
+    toast.success('Товар удален из вашего списка отслеживания.')
     await fetchTrackedProducts()
     await auth.fetchMe()
   } catch (err) {
-    feedbackError.value = true
-    feedbackMsg.value = err.response?.data?.detail || 'Ошибка при удалении'
+    toast.error(extractApiError(err, 'Ошибка при удалении'))
   }
 }
 
-onMounted(() => {
+onMounted(async () => {
+  await auth.fetchMe().catch(() => {})
   fetchRegions()
   fetchTrackedProducts()
 })

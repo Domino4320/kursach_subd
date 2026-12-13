@@ -1,6 +1,13 @@
 import { defineStore } from 'pinia'
 import api from '../api/client'
 
+function clearLegacyPvzStorage() {
+  localStorage.removeItem('pulseprice_pvz_wb')
+  localStorage.removeItem('pulseprice_region_code')
+  localStorage.removeItem('pulseprice_pvz_dest')
+  localStorage.removeItem('pulseprice_pvz_address')
+}
+
 export const useAuthStore = defineStore('auth', {
   state: () => ({
     user: JSON.parse(localStorage.getItem('pulseprice_user') || 'null'),
@@ -38,6 +45,7 @@ export const useAuthStore = defineStore('auth', {
       }
     },
     setAuthData(data) {
+      clearLegacyPvzStorage()
       this.accessToken = data.access_token
       this.refreshToken = data.refresh_token
       this.user = data.user
@@ -88,6 +96,7 @@ export const useAuthStore = defineStore('auth', {
       localStorage.removeItem('pulseprice_access_token')
       localStorage.removeItem('pulseprice_refresh_token')
       localStorage.removeItem('pulseprice_user')
+      clearLegacyPvzStorage()
     },
   },
 })

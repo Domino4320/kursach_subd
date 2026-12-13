@@ -20,7 +20,7 @@
       <div v-if="step === 'form'" class="grid grid-cols-2 p-1 bg-slate-100 dark:bg-slate-800 rounded-xl mb-6 text-sm font-medium">
         <button
           type="button"
-          @click="mode = 'login'; errorMsg = ''"
+          @click="switchMode('login')"
           :class="mode === 'login' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'"
           class="py-2 rounded-lg transition-all"
         >
@@ -28,7 +28,7 @@
         </button>
         <button
           type="button"
-          @click="mode = 'register'; errorMsg = ''"
+          @click="switchMode('register')"
           :class="mode === 'register' ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-white shadow-sm' : 'text-slate-500 dark:text-slate-400'"
           class="py-2 rounded-lg transition-all"
         >
@@ -36,45 +36,74 @@
         </button>
       </div>
 
-      <div
-        v-if="errorMsg"
-        class="mb-5 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-rose-600 dark:text-rose-300 text-xs leading-relaxed"
-      >
-        {{ errorMsg }}
-      </div>
-
-      <form v-if="step === 'form'" @submit.prevent="handleSubmit" class="space-y-4">
+      <form v-if="step === 'form'" @submit.prevent="handleSubmit" novalidate class="space-y-4">
         <div v-if="mode === 'register'">
-          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Ваше имя</label>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300">Ваше имя</label>
+            <span
+              class="text-[11px] font-mono"
+              :class="fullName.length > FIELD_LIMITS.fullName.max ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-400'"
+            >
+              {{ fullName.length }} / {{ FIELD_LIMITS.fullName.max }}
+            </span>
+          </div>
           <input
             v-model="fullName"
+            @input="fieldErrors.fullName = ''"
             type="text"
-            required
+            maxlength="150"
             placeholder="Александр Иванов"
             class="input-field"
           />
+          <p v-if="fieldErrors.fullName" class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+            {{ fieldErrors.fullName }}
+          </p>
         </div>
 
         <div>
-          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Электронная почта</label>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300">Электронная почта</label>
+            <span
+              v-if="email.length > 200"
+              class="text-[11px] font-mono"
+              :class="email.length > FIELD_LIMITS.email.max ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-400'"
+            >
+              {{ email.length }} / {{ FIELD_LIMITS.email.max }}
+            </span>
+          </div>
           <input
             v-model="email"
+            @input="fieldErrors.email = ''"
             type="email"
-            required
+            maxlength="300"
             placeholder="name@example.com"
             class="input-field"
           />
+          <p v-if="fieldErrors.email" class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+            {{ fieldErrors.email }}
+          </p>
         </div>
 
         <div>
-          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">Пароль</label>
-          <input
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300">Пароль</label>
+            <span
+              v-if="mode === 'register' || password.length > 48"
+              class="text-[11px] font-mono"
+              :class="password.length > FIELD_LIMITS.password.max ? 'text-rose-600 dark:text-rose-400 font-semibold' : 'text-slate-400'"
+            >
+              {{ password.length }} / {{ FIELD_LIMITS.password.max }}
+            </span>
+          </div>
+          <PasswordInput
             v-model="password"
-            type="password"
-            required
+            @input="fieldErrors.password = ''"
+            :maxlength="128"
             placeholder="••••••••"
-            class="input-field"
           />
+          <p v-if="fieldErrors.password" class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+            {{ fieldErrors.password }}
+          </p>
         </div>
 
         <div v-if="mode === 'register'" class="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-800 space-y-2.5">
@@ -93,8 +122,8 @@
           </div>
 
           <ul class="grid grid-cols-2 gap-1.5 text-[11px] pt-1">
-            <li :class="checks.length ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'" class="flex items-center gap-1">
-              <span>{{ checks.length ? '✓' : '•' }}</span> Минимум 8 символов
+            <li :class="checks.length ? 'text-emerald-600 dark:text-emerald-400' : (password.length > FIELD_LIMITS.password.max ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400 dark:text-slate-500')" class="flex items-center gap-1">
+              <span>{{ checks.length ? '✓' : '•' }}</span> 8–64 символа
             </li>
             <li :class="checks.letters ? 'text-emerald-600 dark:text-emerald-400' : 'text-slate-400 dark:text-slate-500'" class="flex items-center gap-1">
               <span>{{ checks.letters ? '✓' : '•' }}</span> Заглавные и строчные
@@ -110,14 +139,14 @@
 
         <button
           type="submit"
-          :disabled="submitting || (mode === 'register' && passwordScore < 2)"
+          :disabled="submitting"
           class="btn-primary w-full !py-3 mt-2"
         >
           {{ submitting ? 'Подождите...' : (mode === 'login' ? 'Войти в систему' : 'Продолжить и подтвердить почту') }}
         </button>
       </form>
 
-      <form v-else @submit.prevent="handleVerifyCode" class="space-y-4">
+      <form v-else @submit.prevent="handleVerifyCode" novalidate class="space-y-4">
         <div
           v-if="emailSent"
           class="p-3.5 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 border border-emerald-200 dark:border-emerald-800/80 text-xs text-emerald-900 dark:text-emerald-200"
@@ -134,20 +163,27 @@
         </div>
 
         <div>
-          <label class="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1.5">
-            6-значный код из письма
-          </label>
+          <div class="flex items-center justify-between mb-1.5">
+            <label class="block text-xs font-medium text-slate-700 dark:text-slate-300">
+              6-значный код из письма
+            </label>
+            <span class="text-[11px] font-mono text-slate-400">{{ verificationCode.length }} / 6</span>
+          </div>
           <input
             v-model="verificationCode"
+            @input="fieldErrors.code = ''"
             type="text"
+            inputmode="numeric"
             maxlength="6"
-            required
             placeholder="123456"
             class="input-field text-center font-mono text-lg tracking-[0.4em]"
           />
+          <p v-if="fieldErrors.code" class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
+            {{ fieldErrors.code }}
+          </p>
         </div>
 
-        <button type="submit" :disabled="submitting || verificationCode.length < 6" class="btn-primary w-full !py-3">
+        <button type="submit" :disabled="submitting" class="btn-primary w-full !py-3">
           {{ submitting ? 'Проверка...' : 'Подтвердить и войти' }}
         </button>
 
@@ -167,11 +203,22 @@
 <script setup>
 import { computed, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import api from '../api/client'
 import { useAuthStore } from '../stores/auth'
+import { useToast } from '../composables/useToast'
+import PasswordInput from '../components/PasswordInput.vue'
+import {
+  FIELD_LIMITS,
+  validateEmail,
+  validateFullName,
+  validatePassword,
+  validateLoginPassword,
+  validateCode,
+  extractApiError,
+} from '../utils/validation'
 
 const auth = useAuthStore()
 const router = useRouter()
+const toast = useToast()
 
 const mode = ref('login')
 const step = ref('form')
@@ -181,15 +228,33 @@ const fullName = ref('')
 const verificationCode = ref('')
 const emailSent = ref(false)
 const submitting = ref(false)
-const errorMsg = ref('')
+
+const fieldErrors = reactive({
+  fullName: '',
+  email: '',
+  password: '',
+  code: '',
+})
+
+function clearErrors() {
+  fieldErrors.fullName = ''
+  fieldErrors.email = ''
+  fieldErrors.password = ''
+  fieldErrors.code = ''
+}
+
+function switchMode(nextMode) {
+  mode.value = nextMode
+  clearErrors()
+}
 
 const checks = computed(() => {
   const p = password.value || ''
   return {
-    length: p.length >= 8,
-    letters: /[a-zа-я]/.test(p) && /[A-ZА-Я]/.test(p),
+    length: p.length >= FIELD_LIMITS.password.min && p.length <= FIELD_LIMITS.password.max,
+    letters: /[a-zа-яё]/.test(p) && /[A-ZА-ЯЁ]/.test(p),
     digits: /\d/.test(p),
-    special: /[^A-Za-zА-Яа-я0-9]/.test(p),
+    special: /[^A-Za-zА-Яа-яЁё0-9]/.test(p),
   }
 })
 
@@ -197,7 +262,7 @@ const passwordScore = computed(() => {
   if (!password.value) return 0
   let s = 0
   if (checks.value.length) s++
-  if (/[A-Za-zА-Яа-я]/.test(password.value) && checks.value.digits) s++
+  if (/[A-Za-zА-Яа-яЁё]/.test(password.value) && checks.value.digits) s++
   if (checks.value.letters) s++
   if (checks.value.special || password.value.length >= 12) s++
   return s
@@ -212,17 +277,32 @@ const strengthMeta = computed(() => {
 })
 
 const handleSubmit = async () => {
-  errorMsg.value = ''
+  clearErrors()
+  fieldErrors.email = validateEmail(email.value)
+  if (mode.value === 'login') {
+    fieldErrors.password = validateLoginPassword(password.value)
+  } else {
+    fieldErrors.fullName = validateFullName(fullName.value)
+    fieldErrors.password = validatePassword(password.value, { label: 'Пароль' })
+  }
+
+  if (fieldErrors.fullName || fieldErrors.email || fieldErrors.password) {
+    return
+  }
+
   submitting.value = true
   try {
     if (mode.value === 'login') {
-      await auth.login(email.value, password.value)
+      await auth.login(email.value.trim(), password.value)
       router.push('/app/dashboard')
     } else {
-      const res = await auth.register(email.value, fullName.value, password.value)
+      const res = await auth.register(email.value.trim(), fullName.value.trim(), password.value)
       emailSent.value = !!res.email_sent
       verificationCode.value = ''
       step.value = 'verify'
+      if (res.email_sent) {
+        toast.success(`Код подтверждения отправлен на ${email.value.trim()}`)
+      }
     }
   } catch (err) {
     const detail = err.response?.data?.detail
@@ -232,11 +312,10 @@ const handleSubmit = async () => {
       emailSent.value = statusFlag === 'SENT'
       verificationCode.value = ''
       step.value = 'verify'
-      errorMsg.value = statusFlag === 'SENT' ? parts.slice(2).join(':') : ''
-    } else if (Array.isArray(detail)) {
-      errorMsg.value = detail.map((d) => d.msg).join('; ')
+      const msg = parts.slice(2).join(':')
+      if (msg) toast.info(msg)
     } else {
-      errorMsg.value = detail || 'Не удалось выполнить запрос'
+      toast.error(extractApiError(err, 'Не удалось выполнить запрос'))
     }
   } finally {
     submitting.value = false
@@ -244,25 +323,32 @@ const handleSubmit = async () => {
 }
 
 const handleVerifyCode = async () => {
-  errorMsg.value = ''
+  fieldErrors.code = validateCode(verificationCode.value)
+  if (fieldErrors.code) return
+
   submitting.value = true
   try {
-    await auth.verifyEmail(email.value, verificationCode.value)
+    await auth.verifyEmail(email.value.trim(), verificationCode.value.trim())
+    toast.success('Почта подтверждена! Добро пожаловать.')
     router.push('/app/dashboard')
   } catch (err) {
-    errorMsg.value = err.response?.data?.detail || 'Неверный код подтверждения'
+    toast.error(extractApiError(err, 'Неверный код подтверждения'))
   } finally {
     submitting.value = false
   }
 }
 
 const handleResend = async () => {
-  errorMsg.value = ''
   try {
-    const res = await auth.resendVerification(email.value)
+    const res = await auth.resendVerification(email.value.trim())
     emailSent.value = !!res.email_sent
+    if (res.email_sent) {
+      toast.success('Новый код подтверждения отправлен на вашу почту')
+    } else {
+      toast.warning(res.message || 'Не удалось отправить письмо')
+    }
   } catch (err) {
-    errorMsg.value = err.response?.data?.detail || 'Не удалось отправить код повторно'
+    toast.error(extractApiError(err, 'Не удалось отправить код повторно'))
   }
 }
 </script>

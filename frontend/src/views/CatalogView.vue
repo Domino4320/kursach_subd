@@ -70,15 +70,16 @@
           <button
             v-if="!p.is_tracked_by_me"
             @click="quickTrack(p)"
+            :disabled="trackingProductId === p.id"
             class="btn-primary flex-1 !py-2 !text-xs"
           >
-            Отслеживать
+            {{ trackingProductId === p.id ? 'Добавление...' : 'Отслеживать' }}
           </button>
           <span
             v-else
-            class="px-3 py-2 text-xs font-medium text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 rounded-xl"
+            class="px-3 py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 rounded-xl"
           >
-            В вашем списке ✓
+            Отслеживается ✓
           </span>
         </div>
       </div>
@@ -92,10 +93,14 @@ const { formatPrice: formatRub } = useCurrency()
 import { onMounted, ref } from 'vue'
 import api from '../api/client'
 import { useAuthStore } from '../stores/auth'
+import { useToast } from '../composables/useToast'
+import { extractApiError } from '../utils/validation'
 
 const auth = useAuthStore()
+const toast = useToast()
 const loading = ref(true)
 const catalog = ref([])
+const trackingProductId = ref(null)
 
 const onImgError = (e) => {
   e.target.src = 'https://placehold.co/200x240/e2e8f0/475569?text=WB'
@@ -116,16 +121,24 @@ const fetchCatalog = async () => {
 }
 
 const quickTrack = async (p) => {
-  const mpPvz = auth.user?.pvz_settings?.[p.marketplace_code] || {}
-  await api.post('/products/track', {
-    marketplace_code: p.marketplace_code,
-    article: p.article,
-    region_code: mpPvz.region_code || p.region_code || localStorage.getItem('pulseprice_region_code') || 'by_minsk',
-    custom_dest: mpPvz.custom_dest ?? p.wb_dest ?? (localStorage.getItem('pulseprice_pvz_dest') ? Number(localStorage.getItem('pulseprice_pvz_dest')) : undefined),
-    pvz_address: mpPvz.pvz_address || p.pvz_label || localStorage.getItem('pulseprice_pvz_address') || undefined,
-  })
-  await fetchCatalog()
-  await auth.fetchMe()
+  trackingProductId.value = p.id
+  try {
+    const mpPvz = auth.user?.pvz_settings?.[p.marketplace_code] || {}
+    await api.post('/products/track', {
+      marketplace_code: p.marketplace_code,
+      article: p.article,
+      region_code: mpPvz.region_code || p.region_code || 'by_minsk',
+      custom_dest: mpPvz.custom_dest ?? p.wb_dest ?? undefined,
+      pvz_address: mpPvz.pvz_address || p.pvz_label || undefined,
+    })
+    p.is_tracked_by_me = true
+    toast.success(`Товар «${p.title}» добавлен в отслеживание`)
+    await auth.fetchMe()
+  } catch (e) {
+    toast.error(extractApiError(e, 'Не удалось добавить товар в отслеживание'))
+  } finally {
+    trackingProductId.value = null
+  }
 }
 
 onMounted(() => {

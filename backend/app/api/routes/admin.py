@@ -425,6 +425,8 @@ async def admin_force_reparse_and_flush_cache(
     for prod in products:
         flushed_keys += await cache_delete_pattern(f"product_analytics:{prod.id}:*")
         flushed_keys += await cache_delete_pattern(f"product_history:{prod.id}:*")
+        flushed_keys += await cache_delete_pattern(f"pvz_price:{prod.id}:*")
+        flushed_keys += await cache_delete_pattern(f"product_alternatives:{prod.id}:*")
 
         try:
             scrape_single_product_task.apply_async(
@@ -449,7 +451,21 @@ async def admin_force_reparse_and_flush_cache(
             pvz_address=saved_pvz,
         )
         if scraped.http_status == 200:
-            prod.specs_json = scraped.specs
+            fresh_specs = dict(scraped.specs or {})
+            if saved_dest is not None:
+                fresh_specs["pvz_prices"] = {
+                    str(saved_dest): {
+                        "current_price": float(scraped.current_price),
+                        "original_price": float(scraped.original_price) if scraped.original_price is not None else None,
+                        "in_stock": bool(scraped.in_stock),
+                        "currency_prices": fresh_specs.get("currency_prices"),
+                        "region_code": saved_region,
+                        "pvz_label": saved_pvz,
+                        "wb_dest": saved_dest,
+                        "fetched_at": datetime.now(timezone.utc).isoformat(),
+                    }
+                }
+            prod.specs_json = fresh_specs
             prod.rating = scraped.rating
             prod.reviews_count = scraped.reviews_count
             if scraped.title and not scraped.title.startswith("Товар "):

@@ -157,3 +157,117 @@ class EmailDeliveryService:
         except Exception as exc:
             logger.error(f"Failed to send verification email to {to_email}: {exc}")
             return False, f"Ошибка SMTP ({cfg['host']}): {str(exc)}"
+
+    @classmethod
+    async def send_email_change_code(cls, to_email: str, new_email: str, code: str) -> tuple[bool, Optional[str]]:
+        """
+        Отправляет 6-значный код подтверждения смены почты на старый (текущий) адрес пользователя.
+        """
+        cfg = await cls.get_smtp_config()
+        if not cfg["host"] or not cfg["user"] or not cfg["password"]:
+            return (
+                False,
+                "SMTP-сервер еще не настроен. Укажите параметры почты (SMTP_USER и пароль приложения SMTP_PASSWORD) в форме настройки или в .env.",
+            )
+
+        subject = f"{code} — Подтверждение смены почты в PulsePrice"
+        text_body = (
+            f"Здравствуйте!\n\n"
+            f"Поступил запрос на смену электронной почты вашего аккаунта PulsePrice с {to_email} на {new_email}.\n"
+            f"Ваш 6-значный код подтверждения: {code}\n\n"
+            f"Код действителен в течение 10 минут.\n"
+            f"Если вы не запрашивали смену почты, проигнорируйте это письмо и смените пароль."
+        )
+        html_body = f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
+            <div style="text-align: center; margin-bottom: 24px;">
+                <div style="display: inline-block; width: 48px; height: 48px; line-height: 48px; border-radius: 12px; background-color: #4f46e5; color: #ffffff; font-weight: bold; font-size: 18px;">PP</div>
+                <h2 style="margin: 12px 0 4px; color: #0f172a; font-size: 20px;">Подтверждение смены почты</h2>
+                <p style="margin: 0; color: #64748b; font-size: 14px;">Аналитический терминал цен PulsePrice</p>
+            </div>
+            <p style="color: #334155; font-size: 14px; line-height: 1.6;">
+                Здравствуйте! Поступил запрос на изменение адреса электронной почты вашего аккаунта с <strong>{to_email}</strong> на <strong>{new_email}</strong>.
+                Чтобы подтвердить операцию, введите следующий 6-значный код в настройках профиля:
+            </p>
+            <div style="margin: 24px 0; padding: 20px; background-color: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 12px; text-align: center;">
+                <span style="font-family: monospace; font-size: 32px; font-weight: 700; letter-spacing: 8px; color: #4f46e5;">{code}</span>
+            </div>
+            <p style="color: #64748b; font-size: 12px; line-height: 1.5; margin-bottom: 0;">
+                Код действителен в течение 10 минут. Если вы не запрашивали смену почты, просто проигнорируйте это сообщение.
+            </p>
+        </div>
+        """
+
+        try:
+            await asyncio.to_thread(
+                cls._send_smtp_sync,
+                cfg,
+                to_email,
+                subject,
+                html_body,
+                text_body,
+            )
+            logger.info(f"Email change code successfully sent via SMTP ({cfg['host']}) to {to_email}")
+            return True, None
+        except Exception as exc:
+            logger.error(f"Failed to send email change code to {to_email}: {exc}")
+            return False, f"Ошибка SMTP ({cfg['host']}): {str(exc)}"
+
+    @classmethod
+    async def send_new_email_verification_code(
+        cls,
+        new_email: str,
+        old_email: str,
+        code: str,
+    ) -> tuple[bool, Optional[str]]:
+        """
+        Отправляет 6-значный код подтверждения владения новым адресом почты после подтверждения старого.
+        """
+        cfg = await cls.get_smtp_config()
+        if not cfg["host"] or not cfg["user"] or not cfg["password"]:
+            return (
+                False,
+                "SMTP-сервер еще не настроен. Укажите параметры почты (SMTP_USER и пароль приложения SMTP_PASSWORD) в форме настройки или в .env.",
+            )
+
+        subject = f"{code} — Подтверждение новой почты в PulsePrice"
+        text_body = (
+            f"Здравствуйте!\n\n"
+            f"Вы подтвердили смену адреса электронной почты вашего аккаунта PulsePrice с {old_email} на {new_email}.\n"
+            f"Для завершения привязки нового адреса введите 6-значный код подтверждения: {code}\n\n"
+            f"Код действителен в течение 10 минут.\n"
+            f"Если вы не запрашивали эту операцию, просто проигнорируйте письмо."
+        )
+        html_body = f"""
+        <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 520px; margin: 0 auto; padding: 32px; border: 1px solid #e2e8f0; border-radius: 16px; background-color: #ffffff;">
+            <div style="text-align: center; margin-bottom: 24px;">
+                <div style="display: inline-block; width: 48px; height: 48px; line-height: 48px; border-radius: 12px; background-color: #4f46e5; color: #ffffff; font-weight: bold; font-size: 18px;">PP</div>
+                <h2 style="margin: 12px 0 4px; color: #0f172a; font-size: 20px;">Подтверждение новой почты</h2>
+                <p style="margin: 0; color: #64748b; font-size: 14px;">Аналитический терминал цен PulsePrice</p>
+            </div>
+            <p style="color: #334155; font-size: 14px; line-height: 1.6;">
+                Здравствуйте! Для завершения смены адреса с <strong>{old_email}</strong> на <strong>{new_email}</strong> и подтверждения новой почты введите следующий 6-значный код в настройках профиля:
+            </p>
+            <div style="margin: 24px 0; padding: 20px; background-color: #f8fafc; border: 1px dashed #cbd5e1; border-radius: 12px; text-align: center;">
+                <span style="font-family: monospace; font-size: 32px; font-weight: 700; letter-spacing: 8px; color: #4f46e5;">{code}</span>
+            </div>
+            <p style="color: #64748b; font-size: 12px; line-height: 1.5; margin-bottom: 0;">
+                Код действителен в течение 10 минут. Если вы не запрашивали это письмо, просто проигнорируйте его.
+            </p>
+        </div>
+        """
+
+        try:
+            await asyncio.to_thread(
+                cls._send_smtp_sync,
+                cfg,
+                new_email,
+                subject,
+                html_body,
+                text_body,
+            )
+            logger.info(f"New email verification code successfully sent via SMTP ({cfg['host']}) to {new_email}")
+            return True, None
+        except Exception as exc:
+            logger.error(f"Failed to send new email verification code to {new_email}: {exc}")
+            return False, f"Ошибка SMTP ({cfg['host']}): {str(exc)}"

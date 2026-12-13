@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+import json
 import random
 from typing import Optional
 import uuid
@@ -29,6 +30,9 @@ from app.db.models import (
 from app.db.session import get_db
 from app.schemas.auth import (
     AuthTokenResponse,
+    ChangeEmailConfirmRequest,
+    ChangeEmailRequest,
+    ChangePasswordRequest,
     LoginRequest,
     RefreshTokenRequest,
     RegisterRequest,
@@ -118,7 +122,7 @@ async def build_user_profile(db: AsyncSession, user: User) -> UserProfileOut:
         telegram_chat_id=tg_chat,
         webhook_url=webhook_url,
         subscription_status=active_sub.status if active_sub else None,
-        subscription_auto_renew=bool(active_sub.auto_renew) if active_sub else False,
+        subscription_auto_renew=bool(active_sub.auto_renew) if active_sub else (user.role.code == "premium"),
         subscription_started_at=active_sub.started_at if active_sub else None,
         subscription_expires_at=active_sub.expires_at if active_sub else None,
         pvz_settings=user.pvz_settings or {},
@@ -445,6 +449,347 @@ async def get_my_profile(
     return await build_user_profile(db, current_user)
 
 
+@router.post("/change-password")
+async def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Неверный текущий пароль",
+        )
+    if payload.new_password == payload.current_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Новый пароль не должен совпадать с текущим",
+        )
+
+    current_user.password_hash = get_password_hash(payload.new_password)
+    current_user.updated_at = datetime.now(timezone.utc)
+    db.add(
+        AuditLog(
+            actor_user_id=current_user.id,
+            event_type="USER_PASSWORD_CHANGED",
+            severity="INFO",
+            entity_type="user",
+            entity_id=str(current_user.id),
+            description=f"Пользователь {current_user.email} изменил пароль",
+            ip_address=request.client.host if request.client else "127.0.0.1",
+        )
+    )
+    await db.commit()
+    return {"status": "ok", "message": "Пароль успешно изменён"}
+
+
+@router.post("/change-email/request")
+async def request_email_change(
+    payload: ChangeEmailRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Неверный текущий пароль",
+        )
+
+    new_email = payload.new_email.lower().strip()
+    old_email = current_user.email.lower().strip()
+    if new_email == old_email:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Новая почта совпадает с текущей",
+        )
+
+    existing_res = await db.execute(
+        select(User).where(User.email == new_email, User.id != current_user.id)
+    )
+    if existing_res.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Пользователь с таким Email уже зарегистрирован",
+        )
+
+    code = f"{random.randint(100000, 999999)}"
+    email_sent, smtp_error = await EmailDeliveryService.send_email_change_code(
+        current_user.email, new_email, code
+    )
+    if not email_sent:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=smtp_error or "Не удалось отправить письмо с кодом подтверждения на текущую почту. Проверьте настройки SMTP.",
+        )
+
+    redis = get_async_redis()
+    await redis.setex(
+        f"email_change:{current_user.id}",
+        600,
+        json.dumps(
+            {
+                "stage": "verify_old",
+                "old_code": code,
+                "new_email": new_email,
+                "old_email": current_user.email,
+            }
+        ),
+    )
+
+    db.add(
+        AuditLog(
+            actor_user_id=current_user.id,
+            event_type="USER_EMAIL_CHANGE_REQUESTED",
+            severity="INFO",
+            entity_type="user",
+            entity_id=str(current_user.id),
+            description=f"Запрос смены почты с {current_user.email} на {new_email}",
+            ip_address=request.client.host if request.client else "127.0.0.1",
+        )
+    )
+    await db.commit()
+
+    return {
+        "status": "old_code_sent",
+        "stage": "verify_old",
+        "old_email": current_user.email,
+        "new_email": new_email,
+        "expires_in_seconds": 600,
+        "message": f"Шаг 1 из 2: код подтверждения отправлен на текущую почту {current_user.email}.",
+    }
+
+
+@router.post("/change-email/verify-old")
+async def verify_old_email_for_change(
+    payload: ChangeEmailConfirmRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    redis = get_async_redis()
+    redis_key = f"email_change:{current_user.id}"
+    raw = await redis.get(redis_key)
+    if not raw:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Сессия смены почты не найдена или истекла. Запросите код заново.",
+        )
+
+    try:
+        data = json.loads(raw)
+    except Exception:
+        await redis.delete(redis_key)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Некорректные данные подтверждения. Запросите код заново.",
+        )
+
+    if data.get("stage") != "verify_old":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Старая почта уже подтверждена. Введите код с новой почты.",
+        )
+
+    saved_code = str(data.get("old_code") or "").strip()
+    new_email = str(data.get("new_email") or "").lower().strip()
+    if saved_code != payload.code.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Неверный код со старой почты",
+        )
+
+    existing_res = await db.execute(
+        select(User).where(User.email == new_email, User.id != current_user.id)
+    )
+    if existing_res.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Пользователь с таким Email уже зарегистрирован",
+        )
+
+    new_code = f"{random.randint(100000, 999999)}"
+    email_sent, smtp_error = await EmailDeliveryService.send_new_email_verification_code(
+        new_email, current_user.email, new_code
+    )
+    if not email_sent:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=smtp_error or f"Не удалось отправить код на новую почту {new_email}. Проверьте настройки SMTP.",
+        )
+
+    await redis.setex(
+        redis_key,
+        600,
+        json.dumps(
+            {
+                "stage": "verify_new",
+                "new_code": new_code,
+                "new_email": new_email,
+                "old_email": current_user.email,
+            }
+        ),
+    )
+
+    db.add(
+        AuditLog(
+            actor_user_id=current_user.id,
+            event_type="USER_EMAIL_CHANGE_OLD_VERIFIED",
+            severity="INFO",
+            entity_type="user",
+            entity_id=str(current_user.id),
+            description=f"Подтверждена старая почта {current_user.email}, отправлен код на {new_email}",
+            ip_address=request.client.host if request.client else "127.0.0.1",
+        )
+    )
+    await db.commit()
+
+    return {
+        "status": "new_code_sent",
+        "stage": "verify_new",
+        "old_email": current_user.email,
+        "new_email": new_email,
+        "expires_in_seconds": 600,
+        "message": f"Старая почта подтверждена! Теперь введите 6-значный код, отправленный на новую почту {new_email}.",
+    }
+
+
+@router.post("/change-email/resend-new")
+async def resend_new_email_change_code(
+    current_user: User = Depends(get_current_user),
+) -> dict:
+    redis = get_async_redis()
+    redis_key = f"email_change:{current_user.id}"
+    raw = await redis.get(redis_key)
+    if not raw:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Сессия смены почты истекла. Начните процесс заново.",
+        )
+    try:
+        data = json.loads(raw)
+    except Exception:
+        await redis.delete(redis_key)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Некорректные данные подтверждения. Начните процесс заново.",
+        )
+
+    if data.get("stage") != "verify_new":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Сначала подтвердите код со старой почты.",
+        )
+
+    new_email = str(data.get("new_email") or "").lower().strip()
+    new_code = f"{random.randint(100000, 999999)}"
+    email_sent, smtp_error = await EmailDeliveryService.send_new_email_verification_code(
+        new_email, current_user.email, new_code
+    )
+    if not email_sent:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=smtp_error or f"Не удалось отправить код на новую почту {new_email}.",
+        )
+
+    await redis.setex(
+        redis_key,
+        600,
+        json.dumps(
+            {
+                "stage": "verify_new",
+                "new_code": new_code,
+                "new_email": new_email,
+                "old_email": current_user.email,
+            }
+        ),
+    )
+    return {
+        "status": "new_code_sent",
+        "new_email": new_email,
+        "message": f"Новый код подтверждения отправлен на {new_email}.",
+    }
+
+
+@router.post("/change-email/confirm")
+async def confirm_email_change(
+    payload: ChangeEmailConfirmRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    redis = get_async_redis()
+    redis_key = f"email_change:{current_user.id}"
+    raw = await redis.get(redis_key)
+    if not raw:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Код подтверждения не найден или истёк. Запросите код заново.",
+        )
+
+    try:
+        data = json.loads(raw)
+    except Exception:
+        await redis.delete(redis_key)
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Некорректные данные подтверждения. Запросите код заново.",
+        )
+
+    if data.get("stage") != "verify_new":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Сначала подтвердите код, отправленный на старую почту.",
+        )
+
+    saved_code = str(data.get("new_code") or "").strip()
+    new_email = str(data.get("new_email") or "").lower().strip()
+    old_email = current_user.email
+
+    if saved_code != payload.code.strip():
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Неверный код с новой почты",
+        )
+
+    existing_res = await db.execute(
+        select(User).where(User.email == new_email, User.id != current_user.id)
+    )
+    if existing_res.scalar_one_or_none():
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail="Пользователь с таким Email уже зарегистрирован",
+        )
+
+    await redis.delete(redis_key)
+    now = datetime.now(timezone.utc)
+    current_user.email = new_email
+    current_user.is_email_verified = True
+    current_user.email_verified_at = now
+    current_user.updated_at = now
+
+    db.add(
+        AuditLog(
+            actor_user_id=current_user.id,
+            event_type="USER_EMAIL_CHANGED",
+            severity="INFO",
+            entity_type="user",
+            entity_id=str(current_user.id),
+            description=f"Почта изменена с {old_email} на {new_email} (подтверждены оба адреса)",
+            ip_address=request.client.host if request.client else "127.0.0.1",
+        )
+    )
+    await db.commit()
+    await db.refresh(current_user)
+    profile = await build_user_profile(db, current_user)
+    return {
+        "status": "ok",
+        "message": f"Новая почта {new_email} подтверждена и сохранена!",
+        "user": profile,
+    }
+
+
 @router.post("/telegram/bind-token", response_model=TelegramBindTokenOut)
 async def generate_telegram_bind_token(
     current_user: User = Depends(get_current_user),
@@ -580,6 +925,34 @@ async def unlink_telegram_binding(
     return {
         "status": "unlinked",
         "telegram_chat_id": clean_chat_id,
+        "message": "Telegram-аккаунт успешно отвязан от получения уведомлений.",
+    }
+
+
+@router.post("/telegram/unlink-me")
+async def unlink_my_telegram_binding(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+) -> dict:
+    await db.execute(
+        delete(UserNotificationChannel).where(
+            UserNotificationChannel.user_id == current_user.id,
+            UserNotificationChannel.channel_type == "telegram",
+        )
+    )
+    db.add(
+        AuditLog(
+            actor_user_id=current_user.id,
+            event_type="TELEGRAM_ACCOUNT_UNLINKED",
+            severity="INFO",
+            entity_type="notification_channel",
+            entity_id=str(current_user.id),
+            description=f"Пользователь {current_user.email} отвязал Telegram-аккаунт",
+        )
+    )
+    await db.commit()
+    return {
+        "status": "unlinked",
         "message": "Telegram-аккаунт успешно отвязан от получения уведомлений.",
     }
 
