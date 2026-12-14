@@ -151,7 +151,36 @@ def scrape_single_product_task(
         raise self.retry(exc=exc, countdown=2 ** self.request.retries)
 
     with SyncSessionLocal() as db:
-        new_price = scraped.current_price
+        if scraped.http_status == 404:
+            db.execute(
+                text("UPDATE products SET status = 'unavailable', in_stock = FALSE, updated_at = NOW() WHERE id = :pid"),
+                {"pid": product_id},
+            )
+            db.execute(
+                text(
+                    """
+                    CALL sp_record_scraped_snapshot(
+                        :p_product_id, :p_new_price, NULL, FALSE,
+                        404, :p_response_time_ms, :p_user_agent, :p_queue_name,
+                        :p_error_message, :p_task_id
+                    )
+                    """
+                ),
+                {
+                    "p_product_id": product_id,
+                    "p_new_price": old_price,
+                    "p_response_time_ms": scraped.response_time_ms,
+                    "p_user_agent": scraped.user_agent,
+                    "p_queue_name": queue_name,
+                    "p_error_message": scraped.error_message or "Товар удалён с Wildberries (404)",
+                    "p_task_id": self.request.id,
+                },
+            )
+            db.commit()
+            _invalidate_product_redis_cache(product_id)
+            return {"status": "unavailable", "product_id": product_id, "http_status": 404}
+
+        new_price = scraped.current_price if scraped.current_price > 0 else old_price
         if force_price_drop_pct > 0:
             new_price = Decimal(str(round(float(old_price) * (1.0 - force_price_drop_pct / 100.0), -1)))
 

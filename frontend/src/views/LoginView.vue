@@ -97,7 +97,7 @@
           </div>
           <PasswordInput
             v-model="password"
-            @input="fieldErrors.password = ''"
+            @input="onPasswordInput"
             :maxlength="128"
             placeholder="••••••••"
           />
@@ -208,6 +208,8 @@ import { useToast } from '../composables/useToast'
 import PasswordInput from '../components/PasswordInput.vue'
 import {
   FIELD_LIMITS,
+  NON_LATIN_PASSWORD_ERROR,
+  hasNonLatinPasswordChars,
   validateEmail,
   validateFullName,
   validatePassword,
@@ -248,21 +250,30 @@ function switchMode(nextMode) {
   clearErrors()
 }
 
+function onPasswordInput() {
+  if (hasNonLatinPasswordChars(password.value)) {
+    fieldErrors.password = NON_LATIN_PASSWORD_ERROR
+  } else {
+    fieldErrors.password = ''
+  }
+}
+
 const checks = computed(() => {
   const p = password.value || ''
+  const validChars = !hasNonLatinPasswordChars(p)
   return {
-    length: p.length >= FIELD_LIMITS.password.min && p.length <= FIELD_LIMITS.password.max,
-    letters: /[a-zа-яё]/.test(p) && /[A-ZА-ЯЁ]/.test(p),
-    digits: /\d/.test(p),
-    special: /[^A-Za-zА-Яа-яЁё0-9]/.test(p),
+    length: validChars && p.length >= FIELD_LIMITS.password.min && p.length <= FIELD_LIMITS.password.max,
+    letters: validChars && /[a-z]/.test(p) && /[A-Z]/.test(p),
+    digits: validChars && /\d/.test(p),
+    special: validChars && /[^A-Za-z0-9]/.test(p),
   }
 })
 
 const passwordScore = computed(() => {
-  if (!password.value) return 0
+  if (!password.value || hasNonLatinPasswordChars(password.value)) return 0
   let s = 0
   if (checks.value.length) s++
-  if (/[A-Za-zА-Яа-яЁё]/.test(password.value) && checks.value.digits) s++
+  if (/[A-Za-z]/.test(password.value) && checks.value.digits) s++
   if (checks.value.letters) s++
   if (checks.value.special || password.value.length >= 12) s++
   return s

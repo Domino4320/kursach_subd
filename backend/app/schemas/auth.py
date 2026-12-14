@@ -6,14 +6,16 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 
 
 def _validate_password_rules(v: str) -> str:
+    if not re.fullmatch(r"[\x21-\x7E]+", v):
+        raise ValueError(
+            "Пароль может содержать только латинские буквы, цифры и спецсимволы (без кириллицы и пробелов)"
+        )
     if len(v) < 8:
         raise ValueError("Пароль должен содержать минимум 8 символов")
     if len(v) > 64:
         raise ValueError("Пароль не должен превышать 64 символа")
-    if len(v.encode("utf-8")) > 72:
-        raise ValueError("Пароль слишком длинный (максимум 72 байта; сократите число символов кириллицы)")
-    if not re.search(r"[A-Za-zА-Яа-я]", v) or not re.search(r"\d", v):
-        raise ValueError("Пароль должен содержать как минимум буквы и цифры")
+    if not re.search(r"[A-Za-z]", v) or not re.search(r"\d", v):
+        raise ValueError("Пароль должен содержать как минимум латинские буквы и цифры")
     return v
 
 

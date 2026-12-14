@@ -368,10 +368,11 @@ async def admin_get_audit_logs(
     severity: Optional[str] = Query(default=None, pattern="^(INFO|WARNING|ERROR|CRITICAL)$"),
     event_type: Optional[str] = Query(default=None),
     entity_id: Optional[str] = Query(default=None),
-    limit: int = Query(default=50, ge=1, le=200),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     admin_user: User = Depends(require_admin_user),
     db: AsyncSession = Depends(get_db),
-) -> list[dict[str, Any]]:
+) -> dict[str, Any]:
     stmt = select(AuditLog, User.email).outerjoin(User, AuditLog.actor_user_id == User.id)
 
     if severity:
@@ -381,23 +382,40 @@ async def admin_get_audit_logs(
     if entity_id and entity_id.strip():
         stmt = stmt.where(AuditLog.entity_id == entity_id.strip())
 
-    rows = (await db.execute(stmt.order_by(AuditLog.created_at.desc()).limit(limit))).all()
-    return [
-        {
-            "id": al.id,
-            "actor_user_id": al.actor_user_id,
-            "actor_email": email,
-            "event_type": al.event_type,
-            "severity": al.severity,
-            "entity_type": al.entity_type,
-            "entity_id": al.entity_id,
-            "description": al.description,
-            "details_json": al.details_json,
-            "ip_address": al.ip_address,
-            "created_at": al.created_at,
-        }
-        for al, email in rows
-    ]
+    count_stmt = select(func.count()).select_from(stmt.subquery())
+    total = (await db.execute(count_stmt)).scalar_one() or 0
+    total_pages = max(1, (total + page_size - 1) // page_size)
+    safe_page = min(page, total_pages)
+
+    rows = (
+        await db.execute(
+            stmt.order_by(AuditLog.created_at.desc())
+            .limit(page_size)
+            .offset((safe_page - 1) * page_size)
+        )
+    ).all()
+    return {
+        "items": [
+            {
+                "id": al.id,
+                "actor_user_id": al.actor_user_id,
+                "actor_email": email,
+                "event_type": al.event_type,
+                "severity": al.severity,
+                "entity_type": al.entity_type,
+                "entity_id": al.entity_id,
+                "description": al.description,
+                "details_json": al.details_json,
+                "ip_address": al.ip_address,
+                "created_at": al.created_at,
+            }
+            for al, email in rows
+        ],
+        "total": total,
+        "page": safe_page,
+        "page_size": page_size,
+        "total_pages": total_pages,
+    }
 
 
 @router.post("/force-reparse")
@@ -450,9 +468,44 @@ async def admin_force_reparse_and_flush_cache(
             custom_dest=saved_dest,
             pvz_address=saved_pvz,
         )
+        if scraped.http_status == 404:
+            prod.in_stock = False
+            prod.status = "unavailable"
+            new_price = prod.current_price
+            await db.execute(
+                text(
+                    """
+                    CALL sp_record_scraped_snapshot(
+                        :p_product_id, :p_new_price, :p_original_price, FALSE,
+                        404, :p_response_time_ms, :p_user_agent, 'high_priority', :p_err
+                    )
+                    """
+                ),
+                {
+                    "p_product_id": prod.id,
+                    "p_new_price": new_price,
+                    "p_original_price": prod.original_price,
+                    "p_response_time_ms": scraped.response_time_ms,
+                    "p_user_agent": scraped.user_agent,
+                    "p_err": scraped.error_message or "Товар удалён с Wildberries (404)",
+                },
+            )
+            reparsed_items.append(
+                {
+                    "product_id": prod.id,
+                    "article": prod.article,
+                    "title": prod.title,
+                    "new_price": float(new_price),
+                    "in_stock": False,
+                    "status": "unavailable",
+                    "response_time_ms": scraped.response_time_ms,
+                }
+            )
+            continue
+
         if scraped.http_status == 200:
             fresh_specs = dict(scraped.specs or {})
-            if saved_dest is not None:
+            if saved_dest is not None and scraped.current_price > 0:
                 fresh_specs["pvz_prices"] = {
                     str(saved_dest): {
                         "current_price": float(scraped.current_price),
@@ -472,7 +525,7 @@ async def admin_force_reparse_and_flush_cache(
                 prod.title = scraped.title
             if scraped.image_url and "placehold.co" not in scraped.image_url:
                 prod.image_url = scraped.image_url
-        new_price = scraped.current_price
+        new_price = scraped.current_price if scraped.current_price > 0 else prod.current_price
         if payload.simulate_price_drop_pct > 0:
             new_price = Decimal(
                 str(round(float(prod.current_price) * (1.0 - payload.simulate_price_drop_pct / 100.0), -1))

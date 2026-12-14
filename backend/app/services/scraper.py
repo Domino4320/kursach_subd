@@ -606,7 +606,8 @@ class AntiBotMarketplaceScraper:
             basket_str, card_json = await cls._locate_wb_basket_card(client, nm, headers)
             elapsed_ms = int((time.perf_counter() - start_ts) * 1000)
 
-            if not v4_parsed and not card_json:
+            if not v4_parsed:
+                is_not_found = v4_status in (0, 200, 404)
                 return ScrapedProductData(
                     marketplace_code="wb",
                     article=article,
@@ -617,10 +618,15 @@ class AntiBotMarketplaceScraper:
                     current_price=Decimal("0"),
                     original_price=None,
                     in_stock=False,
-                    http_status=404 if v4_status in (0, 200, 404) else v4_status,
+                    http_status=404 if is_not_found else (v4_status if v4_status in (401, 403, 429, 498, 503) else 503),
                     response_time_ms=elapsed_ms,
                     user_agent=v4_ua or headers["User-Agent"],
-                    is_antibot_block=v4_status in (401, 403, 498),
+                    is_antibot_block=v4_status in (401, 403, 429, 498),
+                    error_message=(
+                        "Товар удалён или больше не продаётся на Wildberries"
+                        if is_not_found
+                        else "Не удалось получить актуальные данные с Wildberries (API временно недоступен)."
+                    ),
                 )
 
             title = (
@@ -676,29 +682,14 @@ class AntiBotMarketplaceScraper:
             except Exception as exc:
                 logger.debug(f"WB price-history.json fetch info for {article}: {exc}")
 
-            current_price: Optional[Decimal] = None
-            original_price: Optional[Decimal] = None
-            in_stock: bool = True
-
-            if v4_parsed and v4_parsed.current_price > 0:
+            in_stock: bool = bool(v4_parsed.in_stock)
+            if v4_parsed.current_price > 0:
                 current_price = v4_parsed.current_price
                 original_price = v4_parsed.original_price
-                in_stock = v4_parsed.in_stock
-            elif real_history:
-                current_price = real_history[-1]["price"]
-                max_hist = max(p["price"] for p in real_history)
-                original_price = (
-                    max_hist
-                    if max_hist > current_price
-                    else Decimal(str(round(float(current_price) * 1.15, 2)))
-                )
-
-            if current_price is None or current_price <= 0:
-                if hint_price and hint_price > 0:
-                    current_price = Decimal(str(round(hint_price / 0.93, -1)))
-                else:
-                    current_price = _estimate_category_price_rub(subj_name, nm, title=title, brand=brand)
-                original_price = Decimal(str(round(float(current_price) * 1.18, 2)))
+            else:
+                current_price = Decimal("0")
+                original_price = None
+                in_stock = False
 
             rating = v4_parsed.rating if v4_parsed else Decimal("0.00")
             reviews_count = v4_parsed.reviews_count if v4_parsed else 0
@@ -732,7 +723,8 @@ class AntiBotMarketplaceScraper:
                 "delivery_city": geo_zone.city,
                 "pvz_label": geo_zone.pvz_label,
                 "wb_dest": geo_zone.wb_dest,
-                "parser_engine": "wb_internal_v4_stealth" if v4_parsed else "wb_basket_fallback",
+                "parser_engine": "wb_internal_v4_stealth",
+                "price_source": "wb_v4_live" if current_price > 0 else "out_of_stock",
                 "currency_prices": currency_prices_map,
             }
             if v4_parsed:

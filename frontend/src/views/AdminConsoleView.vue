@@ -292,10 +292,19 @@
     </div>
 
     <div v-if="activeTab === 'audit'" class="saas-card overflow-hidden">
-      <div class="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800">
+      <div class="px-6 py-4 border-b border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-2">
         <h3 class="text-base font-semibold text-slate-900 dark:text-white">Журнал событий системы</h3>
+        <span class="text-xs text-slate-500 dark:text-slate-400">
+          Всего записей: <strong class="text-slate-800 dark:text-slate-200">{{ auditTotal }}</strong>
+        </span>
       </div>
-      <div class="overflow-x-auto">
+      <div v-if="auditLoading" class="p-8 text-center text-sm text-slate-500">
+        Загрузка событий...
+      </div>
+      <div v-else-if="auditLogs.length === 0" class="p-8 text-center text-sm text-slate-500">
+        Записей в журнале событий пока нет.
+      </div>
+      <div v-else class="overflow-x-auto">
         <table class="w-full text-left border-collapse">
           <thead>
             <tr class="border-b border-slate-200/80 dark:border-slate-800 text-xs font-semibold text-slate-500 dark:text-slate-400 bg-slate-50/50 dark:bg-slate-900/50">
@@ -316,6 +325,48 @@
             </tr>
           </tbody>
         </table>
+      </div>
+
+      <div
+        v-if="auditTotalPages > 1"
+        class="px-6 py-3.5 border-t border-slate-200/80 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs"
+      >
+        <div class="text-slate-500 dark:text-slate-400">
+          Страница <strong class="text-slate-800 dark:text-slate-200">{{ auditPage }}</strong> из {{ auditTotalPages }}
+        </div>
+        <div class="flex flex-wrap items-center gap-1">
+          <button
+            type="button"
+            @click="loadAuditLogs(auditPage - 1)"
+            :disabled="auditPage <= 1 || auditLoading"
+            class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors"
+          >
+            ←
+          </button>
+          <template v-for="(pItem, idx) in auditPaginationItems" :key="`ap-${idx}-${pItem}`">
+            <span v-if="pItem === '...'" class="px-1.5 text-slate-400">…</span>
+            <button
+              v-else
+              type="button"
+              @click="loadAuditLogs(pItem)"
+              :disabled="auditLoading"
+              class="min-w-[30px] px-2 py-1.5 rounded-lg border text-xs font-semibold transition-colors"
+              :class="pItem === auditPage
+                ? 'bg-indigo-600 border-indigo-600 text-white'
+                : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'"
+            >
+              {{ pItem }}
+            </button>
+          </template>
+          <button
+            type="button"
+            @click="loadAuditLogs(auditPage + 1)"
+            :disabled="auditPage >= auditTotalPages || auditLoading"
+            class="px-2.5 py-1.5 rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors"
+          >
+            →
+          </button>
+        </div>
       </div>
     </div>
     <div
@@ -405,6 +456,11 @@ const userSearch = ref('')
 const health = ref({ marketplaces_health: [], recent_scraping_jobs: [] })
 const finance = ref(null)
 const auditLogs = ref([])
+const auditPage = ref(1)
+const auditPageSize = ref(15)
+const auditTotal = ref(0)
+const auditTotalPages = ref(1)
+const auditLoading = ref(false)
 const catalogProducts = ref([])
 
 const runningMaint = ref(false)
@@ -439,19 +495,58 @@ function formatDate(val) {
   })
 }
 
+const auditPaginationItems = computed(() => {
+  const total = auditTotalPages.value
+  const current = auditPage.value
+  if (total <= 7) {
+    return Array.from({ length: total }, (_, i) => i + 1)
+  }
+  const pages = [1]
+  if (current > 3) pages.push('...')
+  const start = Math.max(2, current - 1)
+  const end = Math.min(total - 1, current + 1)
+  for (let p = start; p <= end; p++) pages.push(p)
+  if (current < total - 2) pages.push('...')
+  pages.push(total)
+  return pages
+})
+
+async function loadAuditLogs(page = auditPage.value) {
+  const target = Math.max(1, Math.min(page, auditTotalPages.value || 1))
+  auditLoading.value = true
+  try {
+    const res = await api.get('/admin/audit-logs', {
+      params: { page: target, page_size: auditPageSize.value },
+    })
+    const data = res.data || {}
+    auditLogs.value = Array.isArray(data) ? data : (data.items || [])
+    auditTotal.value = Number(data.total ?? auditLogs.value.length)
+    auditPage.value = Number(data.page ?? target)
+    auditTotalPages.value = Number(data.total_pages ?? 1)
+  } catch (e) {
+    toast.error(extractApiError(e, 'Ошибка загрузки журнала событий'))
+  } finally {
+    auditLoading.value = false
+  }
+}
+
 async function loadAll() {
   try {
     const [uRes, hRes, fRes, aRes, cRes] = await Promise.all([
       api.get('/admin/users'),
       api.get('/admin/health-dashboard'),
       api.get('/admin/finance'),
-      api.get('/admin/audit-logs?limit=50'),
+      api.get('/admin/audit-logs', { params: { page: auditPage.value, page_size: auditPageSize.value } }),
       api.get('/products/catalog'),
     ])
     users.value = uRes.data?.items || []
     health.value = hRes.data || { marketplaces_health: [], recent_scraping_jobs: [] }
     finance.value = fRes.data
-    auditLogs.value = aRes.data || []
+    const aData = aRes.data || {}
+    auditLogs.value = Array.isArray(aData) ? aData : (aData.items || [])
+    auditTotal.value = Number(aData.total ?? auditLogs.value.length)
+    auditPage.value = Number(aData.page ?? auditPage.value)
+    auditTotalPages.value = Number(aData.total_pages ?? 1)
     catalogProducts.value = cRes.data || []
   } catch (e) {
     toast.error(extractApiError(e, 'Ошибка загрузки данных администратора'))

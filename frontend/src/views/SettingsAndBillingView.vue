@@ -71,7 +71,7 @@
             <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Текущий пароль</label>
             <PasswordInput
               v-model="pwdForm.currentPassword"
-              @input="pwdErrors.currentPassword = ''"
+              @input="onPwdFieldInput('currentPassword')"
               :maxlength="128"
               placeholder="Введите текущий пароль"
               input-class="!py-2 !text-xs"
@@ -93,9 +93,9 @@
             </div>
             <PasswordInput
               v-model="pwdForm.newPassword"
-              @input="pwdErrors.newPassword = ''"
+              @input="onPwdFieldInput('newPassword')"
               :maxlength="128"
-              placeholder="Минимум 8 символов, буквы и цифры"
+              placeholder="Минимум 8 символов, латинские буквы и цифры"
               input-class="!py-2 !text-xs"
             />
             <p v-if="pwdErrors.newPassword" class="mt-1 text-[11px] text-rose-600 dark:text-rose-400">
@@ -138,7 +138,7 @@
             <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Подтверждение нового пароля</label>
             <PasswordInput
               v-model="pwdForm.confirmPassword"
-              @input="pwdErrors.confirmPassword = ''"
+              @input="onPwdFieldInput('confirmPassword')"
               :maxlength="128"
               placeholder="Повторите новый пароль"
               input-class="!py-2 !text-xs"
@@ -217,7 +217,7 @@
               <label class="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1">Текущий пароль</label>
               <PasswordInput
                 v-model="emailForm.currentPassword"
-                @input="emailErrors.currentPassword = ''"
+                @input="onEmailPwdInput"
                 :maxlength="128"
                 placeholder="Для подтверждения личности"
                 input-class="!py-2 !text-xs"
@@ -548,6 +548,8 @@ import { useToast } from '../composables/useToast'
 import PasswordInput from '../components/PasswordInput.vue'
 import {
   FIELD_LIMITS,
+  NON_LATIN_PASSWORD_ERROR,
+  hasNonLatinPasswordChars,
   validatePassword,
   validateLoginPassword,
   validateEmail,
@@ -577,13 +579,30 @@ const pwdErrors = reactive({
 })
 const savingPwd = ref(false)
 
+function onPwdFieldInput(field) {
+  if (hasNonLatinPasswordChars(pwdForm[field])) {
+    pwdErrors[field] = NON_LATIN_PASSWORD_ERROR
+  } else {
+    pwdErrors[field] = ''
+  }
+}
+
+function onEmailPwdInput() {
+  if (hasNonLatinPasswordChars(emailForm.currentPassword)) {
+    emailErrors.currentPassword = NON_LATIN_PASSWORD_ERROR
+  } else {
+    emailErrors.currentPassword = ''
+  }
+}
+
 const newPwdChecks = computed(() => {
   const p = pwdForm.newPassword || ''
+  const validChars = !hasNonLatinPasswordChars(p)
   return {
-    length: p.length >= FIELD_LIMITS.password.min && p.length <= FIELD_LIMITS.password.max,
-    letters: /[a-zа-яё]/.test(p) && /[A-ZА-ЯЁ]/.test(p),
-    digits: /\d/.test(p),
-    special: /[^A-Za-zА-Яа-яЁё0-9]/.test(p),
+    length: validChars && p.length >= FIELD_LIMITS.password.min && p.length <= FIELD_LIMITS.password.max,
+    letters: validChars && /[a-z]/.test(p) && /[A-Z]/.test(p),
+    digits: validChars && /\d/.test(p),
+    special: validChars && /[^A-Za-z0-9]/.test(p),
   }
 })
 
@@ -595,10 +614,10 @@ const newPwdLengthClass = computed(() => {
 
 const newPwdScore = computed(() => {
   const p = pwdForm.newPassword || ''
-  if (!p) return 0
+  if (!p || hasNonLatinPasswordChars(p)) return 0
   let s = 0
   if (newPwdChecks.value.length) s++
-  if (/[A-Za-zА-Яа-яЁё]/.test(p) && newPwdChecks.value.digits) s++
+  if (/[A-Za-z]/.test(p) && newPwdChecks.value.digits) s++
   if (newPwdChecks.value.letters) s++
   if (newPwdChecks.value.special || p.length >= 12) s++
   return s

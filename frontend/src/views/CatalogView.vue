@@ -42,10 +42,16 @@
             class="w-20 h-24 object-cover rounded-xl border border-slate-200 dark:border-slate-700 bg-white shrink-0"
           />
           <div class="min-w-0 flex-1">
-            <div class="flex items-center gap-2 text-xs text-slate-400 mb-1">
+            <div class="flex items-center gap-2 text-xs text-slate-400 mb-1 flex-wrap">
               <span class="uppercase font-semibold text-indigo-600 dark:text-indigo-400">{{ p.marketplace_name }}</span>
               <span>•</span>
               <span class="font-mono">#{{ p.article }}</span>
+              <span v-if="p.status === 'unavailable'" class="px-1.5 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400 text-[10px] font-semibold">
+                Удалён с WB
+              </span>
+              <span v-else-if="!p.in_stock" class="px-1.5 py-0.5 rounded bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 text-[10px] font-semibold">
+                Нет в наличии
+              </span>
             </div>
             <router-link
               :to="`/app/product/${p.id}`"

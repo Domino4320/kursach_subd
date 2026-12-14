@@ -46,21 +46,29 @@ export function validateFullName(val) {
   return ''
 }
 
+export const NON_LATIN_PASSWORD_ERROR =
+  'Пароль может содержать только латинские буквы, цифры и спецсимволы (без кириллицы и пробелов)'
+
+export function hasNonLatinPasswordChars(val) {
+  const s = String(val || '')
+  return s.length > 0 && !/^[\x21-\x7E]+$/.test(s)
+}
+
 export function validatePassword(val, { requireStrength = true, label = 'Пароль' } = {}) {
   const s = String(val || '')
   if (!s) return `Введите ${label.toLowerCase()}`
+  if (hasNonLatinPasswordChars(s)) {
+    return NON_LATIN_PASSWORD_ERROR
+  }
   if (s.length < FIELD_LIMITS.password.min) {
     return `${label} должен содержать минимум ${FIELD_LIMITS.password.min} символов`
   }
   if (s.length > FIELD_LIMITS.password.max) {
     return `${label} не должен превышать ${FIELD_LIMITS.password.max} символа`
   }
-  if (utf8ByteLength(s) > FIELD_LIMITS.password.maxBytes) {
-    return `${label} слишком длинный (максимум 72 байта; сократите число символов кириллицы)`
-  }
   if (requireStrength) {
-    if (!/[A-Za-zА-Яа-яЁё]/.test(s) || !/\d/.test(s)) {
-      return `${label} должен содержать хотя бы одну букву и одну цифру`
+    if (!/[A-Za-z]/.test(s) || !/\d/.test(s)) {
+      return `${label} должен содержать хотя бы одну латинскую букву и одну цифру`
     }
   }
   return ''
@@ -69,6 +77,9 @@ export function validatePassword(val, { requireStrength = true, label = 'Пар�
 export function validateLoginPassword(val) {
   const s = String(val || '')
   if (!s) return 'Введите пароль'
+  if (hasNonLatinPasswordChars(s)) {
+    return NON_LATIN_PASSWORD_ERROR
+  }
   if (s.length > FIELD_LIMITS.password.max) {
     return `Пароль не должен превышать ${FIELD_LIMITS.password.max} символа`
   }

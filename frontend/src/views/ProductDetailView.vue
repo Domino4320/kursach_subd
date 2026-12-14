@@ -47,6 +47,12 @@
             <span v-if="product.reviews_count > 0" class="px-2.5 py-1 rounded-lg bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 font-medium">
               ★ {{ product.rating }} ({{ product.reviews_count }} отзывов)
             </span>
+            <span v-if="product.status === 'unavailable'" class="px-2.5 py-1 rounded-lg bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 font-semibold">
+              Удалён с Wildberries
+            </span>
+            <span v-else-if="!product.in_stock" class="px-2.5 py-1 rounded-lg bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-300 font-semibold">
+              Нет в наличии
+            </span>
           </div>
 
           <h1 class="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white leading-snug">

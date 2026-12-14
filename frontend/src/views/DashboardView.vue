@@ -281,7 +281,19 @@
             </div>
 
             <span
-              v-if="item.is_fake_discount"
+              v-if="item.product_status === 'unavailable'"
+              class="px-2.5 py-0.5 rounded-full bg-rose-500/15 text-rose-700 dark:text-rose-300 border border-rose-500/25 text-[11px] font-medium"
+            >
+              Удалён с WB
+            </span>
+            <span
+              v-else-if="!item.in_stock"
+              class="px-2.5 py-0.5 rounded-full bg-slate-500/15 text-slate-600 dark:text-slate-300 border border-slate-500/25 text-[11px] font-medium"
+            >
+              Нет в наличии
+            </span>
+            <span
+              v-else-if="item.is_fake_discount"
               class="px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/25 text-[11px] font-medium"
             >
               Искусственная скидка
