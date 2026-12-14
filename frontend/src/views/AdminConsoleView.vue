@@ -720,7 +720,9 @@ async function rescrapeProduct(productId) {
       product_id: productId,
       simulate_price_drop_pct: 0,
     })
+    await loadAll()
     const first = data.reparsed_products?.[0]
+    const refreshed = catalogProducts.value.find((x) => x.id === productId)
     if (!first) {
       toast.success('Данные товара обновлены')
     } else if (first.status === 'unavailable') {
@@ -728,9 +730,12 @@ async function rescrapeProduct(productId) {
     } else if (!first.in_stock || !first.new_price) {
       toast.info(`Товар «${first.title}» обновлён: нет в наличии на Wildberries`)
     } else {
-      toast.success(`Товар «${first.title}» обновлен: актуальная цена ${formatRub(first.new_price)}`)
+      const formattedPrice =
+        refreshed && refreshed.in_stock && refreshed.current_price
+          ? formatRub(refreshed.current_price, refreshed, 'current')
+          : formatRub(first.new_price, first, 'current')
+      toast.success(`Товар «${first.title}» обновлен: актуальная цена ${formattedPrice}`)
     }
-    await loadAll()
   } catch (e) {
     toast.error(extractApiError(e, 'Ошибка при обновлении товара'))
   } finally {

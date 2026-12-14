@@ -507,6 +507,7 @@ async def admin_force_reparse_and_flush_cache(
                     "new_price": 0.0,
                     "in_stock": False,
                     "status": "unavailable",
+                    "currency_prices": None,
                     "response_time_ms": scraped.response_time_ms,
                 }
             )
@@ -607,6 +608,7 @@ async def admin_force_reparse_and_flush_cache(
                     "new_price": 0.0,
                     "in_stock": False,
                     "status": prod.status,
+                    "currency_prices": None,
                     "response_time_ms": scraped.response_time_ms,
                 }
             )
@@ -665,6 +667,7 @@ async def admin_force_reparse_and_flush_cache(
                 "new_price": float(new_price),
                 "in_stock": True,
                 "status": "active",
+                "currency_prices": fresh_specs.get("currency_prices") if payload.simulate_price_drop_pct <= 0 else None,
                 "response_time_ms": scraped.response_time_ms,
             }
         )
