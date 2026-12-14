@@ -215,7 +215,7 @@
           <MessageSquareText class="w-5 h-5 stroke-[1.8]" />
         </div>
         <div>
-          <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">ИИ-выжимка отзывов и Индекс одобрения</h2>
+          <h2 class="text-base sm:text-lg font-bold text-slate-900 dark:text-white">ИИ-анализ отзывов и Индекс одобрения</h2>
           <p class="text-xs sm:text-sm text-slate-500 dark:text-slate-400 mt-1 leading-relaxed">
             Чтобы не читать десятки комментариев вручную, система просматривает реальные отзывы покупателей и собирает главное в короткую сводку.
           </p>

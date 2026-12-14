@@ -629,7 +629,7 @@ const toast = useToast()
 const productTabs = [
   { id: 'overview', label: 'Обзор и график цен' },
   { id: 'forecast', label: 'Прогноз на 7 дней' },
-  { id: 'ai', label: 'Отзывы и ИИ-выжимка' },
+  { id: 'ai', label: 'Отзывы и ИИ-анализ' },
   { id: 'alternatives', label: 'Выгодные аналоги' },
   { id: 'export', label: 'Экспорт данных' },
 ]
