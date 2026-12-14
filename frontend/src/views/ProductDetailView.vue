@@ -60,7 +60,19 @@
           </h1>
 
           <div
-            v-if="analytics?.is_fake_discount"
+            v-if="product.status === 'unavailable'"
+            class="p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/50 border border-rose-200 dark:border-rose-800/70 text-xs text-rose-800 dark:text-rose-200"
+          >
+            <span class="font-semibold">Товар удалён с Wildberries:</span> карточка больше не продаётся на маркетплейсе. Исторические данные сохранены для справки.
+          </div>
+          <div
+            v-else-if="!product.in_stock || !product.current_price"
+            class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200"
+          >
+            <span class="font-semibold">Товара сейчас нет в наличии на Wildberries:</span> актуальная цена отсутствует. Вы можете оставить отслеживание, чтобы получить уведомление о поступлении.
+          </div>
+          <div
+            v-else-if="analytics?.is_fake_discount"
             class="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/50 border border-amber-200 dark:border-amber-800/70 text-xs text-amber-900 dark:text-amber-200"
           >
             <span class="font-semibold">Внимание: признак искусственной скидки (завышенной старой цены).</span>
@@ -82,7 +94,13 @@
                     (📍 ПВЗ: {{ product.pvz_label || `${product.delivery_country}, ${product.delivery_city}` }})
                   </span>
                 </div>
-                <div class="text-3xl font-bold text-slate-900 dark:text-white mt-0.5">
+                <div v-if="product.status === 'unavailable'" class="text-2xl font-bold text-rose-600 dark:text-rose-400 mt-1">
+                  Товар удалён с WB
+                </div>
+                <div v-else-if="!product.in_stock || !product.current_price" class="text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1">
+                  Нет в наличии
+                </div>
+                <div v-else class="text-3xl font-bold text-slate-900 dark:text-white mt-0.5">
                   {{ formatRub(product.current_price, product, 'current') }}
                   <span v-if="product.original_price" class="text-sm text-slate-400 line-through font-normal ml-2">
                     {{ formatRub(product.original_price, product, 'original') }}
@@ -98,7 +116,7 @@
                   ✓ Отслеживается
                 </span>
                 <button
-                  v-else
+                  v-else-if="product.status !== 'unavailable'"
                   type="button"
                   @click="trackCurrentProduct"
                   :disabled="trackingMainProduct"
@@ -830,7 +848,13 @@ const applyRegionOrPvzUpdate = async (regCode, customDest, pvzAddress) => {
       pvz_address: pvzAddress || undefined,
     })
     await loadCoreData()
-    toast.success('Цена пересчитана для выбранного ПВЗ')
+    if (product.value?.status === 'unavailable') {
+      toast.warning('Товар удалён с Wildberries — цена недоступна')
+    } else if (!product.value?.in_stock || !product.value?.current_price) {
+      toast.info('Товара нет в наличии на выбранном ПВЗ')
+    } else {
+      toast.success('Цена пересчитана для выбранного ПВЗ')
+    }
     if (activeTab.value === 'alternatives') {
       await loadAlternatives()
     } else {

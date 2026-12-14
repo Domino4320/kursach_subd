@@ -72,27 +72,37 @@ async def get_basic_price_analytics(
     if modified:
         await db.commit()
 
+    eff_status = pvz_snap.get("status") or product.status
+    in_stock_val = False if eff_status == "unavailable" else bool(pvz_snap.get("in_stock", product.in_stock))
     base_price = float(row["current_price"] or 0)
-    pvz_cur = float(pvz_snap.get("current_price") or base_price)
-    scale = (pvz_cur / base_price) if (base_price > 0 and pvz_cur > 0 and abs(pvz_cur - base_price) > 0.01) else 1.0
+    if eff_status == "unavailable" or not in_stock_val:
+        pvz_cur = 0.0
+        scale = 1.0
+        orig_price_val = None
+        is_fake_val = False
+    else:
+        pvz_cur = float(pvz_snap.get("current_price") or base_price)
+        scale = (pvz_cur / base_price) if (base_price > 0 and pvz_cur > 0 and abs(pvz_cur - base_price) > 0.01) else 1.0
+        orig_price_val = (
+            float(pvz_snap["original_price"])
+            if pvz_snap.get("original_price") is not None
+            else (round(float(row["original_price"]) * scale, 2) if row["original_price"] is not None else None)
+        )
+        is_fake_val = bool(row["is_fake_discount"])
 
     payload = {
         "product_id": row["product_id"],
         "period_days": row["period_days"],
         "data_points_count": int(row["data_points_count"]),
         "current_price": round(pvz_cur, 2),
-        "original_price": (
-            float(pvz_snap["original_price"])
-            if pvz_snap.get("original_price") is not None
-            else (round(float(row["original_price"]) * scale, 2) if row["original_price"] is not None else None)
-        ),
+        "original_price": orig_price_val,
         "min_price": round(float(row["min_price"]) * scale, 2),
         "max_price": round(float(row["max_price"]) * scale, 2),
         "avg_price": round(float(row["avg_price"]) * scale, 2),
         "median_price": round(float(row["median_price"]) * scale, 2),
         "std_deviation": round(float(row["std_deviation"]) * scale, 2),
         "price_change_pct": float(row["price_change_pct"]),
-        "is_fake_discount": bool(row["is_fake_discount"]),
+        "is_fake_discount": is_fake_val,
         "real_discount_pct": float(row["real_discount_pct"]),
         "from_redis_cache": False,
     }
@@ -947,6 +957,21 @@ async def get_price_forecast(
     current_user: User = Depends(require_premium_user),
     db: AsyncSession = Depends(get_db),
 ) -> dict[str, Any]:
+    prod_res = await db.execute(select(Product).where(Product.id == product_id))
+    product = prod_res.scalar_one_or_none()
+    if not product:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Товар не найден")
+    if product.status == "unavailable":
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Прогноз недоступен: товар удалён с Wildberries.",
+        )
+    if not product.in_stock or float(product.current_price or 0) <= 0:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Прогноз недоступен: товара сейчас нет в наличии на Wildberries.",
+        )
+
     try:
         rows = await db.execute(
             text("SELECT * FROM fn_calculate_linear_forecast(:pid, :h_days, :f_days)"),

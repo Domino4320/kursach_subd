@@ -23,7 +23,7 @@ from app.db.models import (
 )
 from app.db.session import get_db
 from app.services.scraper import AntiBotMarketplaceScraper
-from app.worker.celery_app import scrape_single_product_task
+from app.worker.celery_app import check_and_send_alerts_task
 
 router = APIRouter(prefix="/admin", tags=["Admin Panel"])
 
@@ -439,6 +439,7 @@ async def admin_force_reparse_and_flush_cache(
 
     reparsed_items = []
     flushed_keys = 0
+    alert_events: list[tuple[int, float, float, bool, bool]] = []
 
     for prod in products:
         flushed_keys += await cache_delete_pattern(f"product_analytics:{prod.id}:*")
@@ -446,14 +447,8 @@ async def admin_force_reparse_and_flush_cache(
         flushed_keys += await cache_delete_pattern(f"pvz_price:{prod.id}:*")
         flushed_keys += await cache_delete_pattern(f"product_alternatives:{prod.id}:*")
 
-        try:
-            scrape_single_product_task.apply_async(
-                args=[prod.id, prod.marketplace.code, prod.article, "high_priority", payload.simulate_price_drop_pct],
-                queue="high_priority",
-            )
-        except Exception:
-            pass
-
+        old_price = prod.current_price
+        old_in_stock = bool(prod.in_stock)
         saved_specs = prod.specs_json if isinstance(prod.specs_json, dict) else {}
         saved_region = saved_specs.get("region_code")
         saved_dest = saved_specs.get("wb_dest")
@@ -468,10 +463,24 @@ async def admin_force_reparse_and_flush_cache(
             custom_dest=saved_dest,
             pvz_address=saved_pvz,
         )
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
+
         if scraped.http_status == 404:
-            prod.in_stock = False
+            clean_specs = dict(saved_specs)
+            clean_specs["pvz_prices"] = {}
+            clean_specs["currency_prices"] = {}
+            clean_specs["price_source"] = "unavailable"
+            clean_specs["total_quantity"] = 0
+            prod.specs_json = clean_specs
             prod.status = "unavailable"
-            new_price = prod.current_price
+            prod.in_stock = False
+            prod.current_price = Decimal("0")
+            prod.original_price = None
+            prod.is_fake_discount = False
+            prod.real_discount_pct = Decimal("0")
+            prod.last_parsed_at = now_dt
+
             await db.execute(
                 text(
                     """
@@ -483,8 +492,8 @@ async def admin_force_reparse_and_flush_cache(
                 ),
                 {
                     "p_product_id": prod.id,
-                    "p_new_price": new_price,
-                    "p_original_price": prod.original_price,
+                    "p_new_price": Decimal("0"),
+                    "p_original_price": None,
                     "p_response_time_ms": scraped.response_time_ms,
                     "p_user_agent": scraped.user_agent,
                     "p_err": scraped.error_message or "Товар удалён с Wildberries (404)",
@@ -495,7 +504,7 @@ async def admin_force_reparse_and_flush_cache(
                     "product_id": prod.id,
                     "article": prod.article,
                     "title": prod.title,
-                    "new_price": float(new_price),
+                    "new_price": 0.0,
                     "in_stock": False,
                     "status": "unavailable",
                     "response_time_ms": scraped.response_time_ms,
@@ -503,32 +512,128 @@ async def admin_force_reparse_and_flush_cache(
             )
             continue
 
-        if scraped.http_status == 200:
-            fresh_specs = dict(scraped.specs or {})
-            if saved_dest is not None and scraped.current_price > 0:
+        if scraped.http_status != 200:
+            await db.execute(
+                text(
+                    """
+                    CALL sp_record_scraped_snapshot(
+                        :p_product_id, :p_new_price, :p_original_price, :p_in_stock,
+                        :p_http_status, :p_response_time_ms, :p_user_agent, 'high_priority', :p_err
+                    )
+                    """
+                ),
+                {
+                    "p_product_id": prod.id,
+                    "p_new_price": old_price,
+                    "p_original_price": prod.original_price,
+                    "p_in_stock": old_in_stock,
+                    "p_http_status": scraped.http_status,
+                    "p_response_time_ms": scraped.response_time_ms,
+                    "p_user_agent": scraped.user_agent,
+                    "p_err": scraped.error_message or f"HTTP {scraped.http_status}",
+                },
+            )
+            reparsed_items.append(
+                {
+                    "product_id": prod.id,
+                    "article": prod.article,
+                    "title": prod.title,
+                    "new_price": float(old_price),
+                    "in_stock": old_in_stock,
+                    "status": prod.status,
+                    "error": scraped.error_message or f"HTTP {scraped.http_status}",
+                    "response_time_ms": scraped.response_time_ms,
+                }
+            )
+            continue
+
+        fresh_specs = dict(scraped.specs or {})
+        prod.rating = scraped.rating
+        prod.reviews_count = scraped.reviews_count
+        if scraped.title and not scraped.title.startswith("Товар "):
+            prod.title = scraped.title
+        if scraped.image_url and "placehold.co" not in scraped.image_url:
+            prod.image_url = scraped.image_url
+
+        if not scraped.in_stock or scraped.current_price <= 0:
+            fresh_specs["currency_prices"] = {}
+            if saved_dest is not None:
                 fresh_specs["pvz_prices"] = {
                     str(saved_dest): {
-                        "current_price": float(scraped.current_price),
-                        "original_price": float(scraped.original_price) if scraped.original_price is not None else None,
-                        "in_stock": bool(scraped.in_stock),
-                        "currency_prices": fresh_specs.get("currency_prices"),
+                        "current_price": 0.0,
+                        "original_price": None,
+                        "in_stock": False,
+                        "currency_prices": None,
                         "region_code": saved_region,
                         "pvz_label": saved_pvz,
                         "wb_dest": saved_dest,
-                        "fetched_at": datetime.now(timezone.utc).isoformat(),
+                        "fetched_at": now_iso,
                     }
                 }
+            else:
+                fresh_specs["pvz_prices"] = {}
             prod.specs_json = fresh_specs
-            prod.rating = scraped.rating
-            prod.reviews_count = scraped.reviews_count
-            if scraped.title and not scraped.title.startswith("Товар "):
-                prod.title = scraped.title
-            if scraped.image_url and "placehold.co" not in scraped.image_url:
-                prod.image_url = scraped.image_url
-        new_price = scraped.current_price if scraped.current_price > 0 else prod.current_price
+            prod.in_stock = False
+            prod.current_price = Decimal("0")
+            prod.original_price = None
+            prod.is_fake_discount = False
+            prod.real_discount_pct = Decimal("0")
+            if prod.status == "unavailable":
+                prod.status = "active"
+            prod.last_parsed_at = now_dt
+
+            await db.execute(
+                text(
+                    """
+                    CALL sp_record_scraped_snapshot(
+                        :p_product_id, :p_new_price, :p_original_price, FALSE,
+                        200, :p_response_time_ms, :p_user_agent, 'high_priority', NULL
+                    )
+                    """
+                ),
+                {
+                    "p_product_id": prod.id,
+                    "p_new_price": Decimal("0"),
+                    "p_original_price": None,
+                    "p_response_time_ms": scraped.response_time_ms,
+                    "p_user_agent": scraped.user_agent,
+                },
+            )
+            reparsed_items.append(
+                {
+                    "product_id": prod.id,
+                    "article": prod.article,
+                    "title": prod.title,
+                    "new_price": 0.0,
+                    "in_stock": False,
+                    "status": prod.status,
+                    "response_time_ms": scraped.response_time_ms,
+                }
+            )
+            continue
+
+        if saved_dest is not None and scraped.current_price > 0:
+            fresh_specs["pvz_prices"] = {
+                str(saved_dest): {
+                    "current_price": float(scraped.current_price),
+                    "original_price": float(scraped.original_price) if scraped.original_price is not None else None,
+                    "in_stock": True,
+                    "currency_prices": fresh_specs.get("currency_prices"),
+                    "region_code": saved_region,
+                    "pvz_label": saved_pvz,
+                    "wb_dest": saved_dest,
+                    "fetched_at": now_iso,
+                }
+            }
+        prod.specs_json = fresh_specs
+        if prod.status == "unavailable":
+            prod.status = "active"
+
+        new_price = scraped.current_price
         if payload.simulate_price_drop_pct > 0:
+            base_for_drop = old_price if old_price > 0 else scraped.current_price
             new_price = Decimal(
-                str(round(float(prod.current_price) * (1.0 - payload.simulate_price_drop_pct / 100.0), -1))
+                str(round(float(base_for_drop) * (1.0 - payload.simulate_price_drop_pct / 100.0), -1))
             )
 
         await db.execute(
@@ -544,18 +649,22 @@ async def admin_force_reparse_and_flush_cache(
                 "p_product_id": prod.id,
                 "p_new_price": new_price,
                 "p_original_price": scraped.original_price,
-                "p_in_stock": scraped.in_stock,
-                "p_http_status": scraped.http_status,
+                "p_in_stock": True,
+                "p_http_status": 200,
                 "p_response_time_ms": scraped.response_time_ms,
                 "p_user_agent": scraped.user_agent,
             },
         )
+        if new_price > 0 and (new_price != old_price or not old_in_stock):
+            alert_events.append((prod.id, float(old_price), float(new_price), old_in_stock, True))
         reparsed_items.append(
             {
                 "product_id": prod.id,
                 "article": prod.article,
                 "title": prod.title,
                 "new_price": float(new_price),
+                "in_stock": True,
+                "status": "active",
                 "response_time_ms": scraped.response_time_ms,
             }
         )
@@ -572,6 +681,15 @@ async def admin_force_reparse_and_flush_cache(
         )
     )
     await db.commit()
+
+    for pid, op_val, np_val, o_stk, n_stk in alert_events:
+        try:
+            check_and_send_alerts_task.apply_async(
+                args=[pid, op_val, np_val, o_stk, n_stk],
+                queue="high_priority",
+            )
+        except Exception:
+            pass
 
     return {
         "status": "completed",

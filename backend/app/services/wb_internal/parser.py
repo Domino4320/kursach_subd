@@ -97,11 +97,13 @@ class WBParser:
 
         in_stock = total_qty > 0 and (best_product_kop is not None and best_product_kop > 0)
 
-        if best_product_kop and best_product_kop > 0:
+        if in_stock and best_product_kop and best_product_kop > 0:
             final_kop = best_product_kop + best_logistics_kop
             current_price = Decimal(str(round(final_kop / 100.0, 2)))
         else:
             current_price = Decimal("0.00")
+            best_basic_kop = None
+            best_wallet_kop = None
 
         original_price: Optional[Decimal] = None
         if best_basic_kop and best_basic_kop > 0:

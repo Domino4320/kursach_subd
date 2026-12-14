@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 from decimal import Decimal
 import json
 import logging
@@ -53,7 +54,12 @@ celery_app.conf.update(
 def _invalidate_product_redis_cache(product_id: int) -> None:
     try:
         r = get_sync_redis()
-        keys = r.keys(f"product_analytics:{product_id}:*") + r.keys(f"product_history:{product_id}:*")
+        keys = (
+            r.keys(f"product_analytics:{product_id}:*")
+            + r.keys(f"product_history:{product_id}:*")
+            + r.keys(f"pvz_price:{product_id}:*")
+            + r.keys(f"product_alternatives:{product_id}:*")
+        )
         if keys:
             r.delete(*keys)
     except Exception:
@@ -151,10 +157,21 @@ def scrape_single_product_task(
         raise self.retry(exc=exc, countdown=2 ** self.request.retries)
 
     with SyncSessionLocal() as db:
+        now_iso = datetime.now(timezone.utc).isoformat()
         if scraped.http_status == 404:
+            clean_specs = dict(saved_specs)
+            clean_specs["pvz_prices"] = {}
+            clean_specs["currency_prices"] = {}
+            clean_specs["price_source"] = "unavailable"
+            clean_specs["total_quantity"] = 0
             db.execute(
-                text("UPDATE products SET status = 'unavailable', in_stock = FALSE, updated_at = NOW() WHERE id = :pid"),
-                {"pid": product_id},
+                text(
+                    "UPDATE products SET specs_json = CAST(:specs AS jsonb), "
+                    "status = 'unavailable', in_stock = FALSE, current_price = 0, "
+                    "original_price = NULL, is_fake_discount = FALSE, real_discount_pct = 0, "
+                    "last_parsed_at = NOW(), updated_at = NOW() WHERE id = :pid"
+                ),
+                {"specs": json.dumps(clean_specs, ensure_ascii=False), "pid": product_id},
             )
             db.execute(
                 text(
@@ -168,7 +185,7 @@ def scrape_single_product_task(
                 ),
                 {
                     "p_product_id": product_id,
-                    "p_new_price": old_price,
+                    "p_new_price": Decimal("0"),
                     "p_response_time_ms": scraped.response_time_ms,
                     "p_user_agent": scraped.user_agent,
                     "p_queue_name": queue_name,
@@ -180,9 +197,114 @@ def scrape_single_product_task(
             _invalidate_product_redis_cache(product_id)
             return {"status": "unavailable", "product_id": product_id, "http_status": 404}
 
-        new_price = scraped.current_price if scraped.current_price > 0 else old_price
+        if scraped.http_status != 200:
+            db.execute(
+                text(
+                    """
+                    CALL sp_record_scraped_snapshot(
+                        :p_product_id, :p_new_price, NULL, :p_in_stock,
+                        :p_http_status, :p_response_time_ms, :p_user_agent, :p_queue_name,
+                        :p_error_message, :p_task_id
+                    )
+                    """
+                ),
+                {
+                    "p_product_id": product_id,
+                    "p_new_price": old_price,
+                    "p_in_stock": old_in_stock,
+                    "p_http_status": scraped.http_status,
+                    "p_response_time_ms": scraped.response_time_ms,
+                    "p_user_agent": scraped.user_agent,
+                    "p_queue_name": queue_name,
+                    "p_error_message": scraped.error_message or f"HTTP {scraped.http_status}",
+                    "p_task_id": self.request.id,
+                },
+            )
+            db.commit()
+            return {"status": "error", "product_id": product_id, "http_status": scraped.http_status}
+
+        bad_title_markers = ("privacy dashboard", "access denied", "just a moment", "antibot", "captcha", "доступ ограничен")
+        clean_title = (scraped.title or "").strip()
+        is_valid_title = bool(
+            clean_title
+            and not clean_title.startswith("Товар ")
+            and not any(m in clean_title.lower() for m in bad_title_markers)
+        )
+
+        if not scraped.in_stock or scraped.current_price <= 0:
+            fresh_specs = dict(scraped.specs or {})
+            fresh_specs["currency_prices"] = {}
+            if saved_dest is not None:
+                fresh_specs["pvz_prices"] = {
+                    str(saved_dest): {
+                        "current_price": 0.0,
+                        "original_price": None,
+                        "in_stock": False,
+                        "currency_prices": None,
+                        "region_code": saved_region,
+                        "pvz_label": saved_pvz,
+                        "wb_dest": saved_dest,
+                        "fetched_at": now_iso,
+                    }
+                }
+            else:
+                fresh_specs["pvz_prices"] = {}
+
+            update_fields = [
+                "specs_json = CAST(:specs AS jsonb)",
+                "rating = :rating",
+                "reviews_count = :rcnt",
+            ]
+            update_params: dict[str, Any] = {
+                "specs": json.dumps(fresh_specs, ensure_ascii=False),
+                "rating": scraped.rating,
+                "rcnt": scraped.reviews_count,
+                "pid": product_id,
+            }
+            if is_valid_title:
+                update_fields.append("title = :title")
+                update_params["title"] = clean_title
+            if scraped.image_url and "placehold.co" not in scraped.image_url:
+                update_fields.append("image_url = :image_url")
+                update_params["image_url"] = scraped.image_url
+            db.execute(
+                text(f"UPDATE products SET {', '.join(update_fields)} WHERE id = :pid"),
+                update_params,
+            )
+            db.execute(
+                text(
+                    """
+                    CALL sp_record_scraped_snapshot(
+                        :p_product_id, :p_new_price, NULL, FALSE,
+                        200, :p_response_time_ms, :p_user_agent, :p_queue_name,
+                        NULL, :p_task_id
+                    )
+                    """
+                ),
+                {
+                    "p_product_id": product_id,
+                    "p_new_price": Decimal("0"),
+                    "p_response_time_ms": scraped.response_time_ms,
+                    "p_user_agent": scraped.user_agent,
+                    "p_queue_name": queue_name,
+                    "p_task_id": self.request.id,
+                },
+            )
+            db.commit()
+            _invalidate_product_redis_cache(product_id)
+            return {
+                "status": "out_of_stock",
+                "product_id": product_id,
+                "old_price": float(old_price),
+                "new_price": 0.0,
+                "in_stock": False,
+                "http_status": 200,
+            }
+
+        new_price = scraped.current_price
         if force_price_drop_pct > 0:
-            new_price = Decimal(str(round(float(old_price) * (1.0 - force_price_drop_pct / 100.0), -1)))
+            base_for_drop = old_price if old_price > 0 else scraped.current_price
+            new_price = Decimal(str(round(float(base_for_drop) * (1.0 - force_price_drop_pct / 100.0), -1)))
 
         parser_engine = str((scraped.specs or {}).get("parser_engine") or "")
         is_fallback_engine = any(
@@ -206,22 +328,28 @@ def scrape_single_product_task(
                 "parser_engine": parser_engine,
             }
 
-        bad_title_markers = ("privacy dashboard", "access denied", "just a moment", "antibot", "captcha", "доступ ограничен")
-        clean_title = (scraped.title or "").strip()
-        is_valid_title = bool(
-            clean_title
-            and not clean_title.startswith("Товар ")
-            and not any(m in clean_title.lower() for m in bad_title_markers)
-        )
-
-        if scraped.http_status == 200 and scraped.specs:
+        if scraped.specs:
+            fresh_specs = dict(scraped.specs)
+            if saved_dest is not None:
+                fresh_specs["pvz_prices"] = {
+                    str(saved_dest): {
+                        "current_price": float(new_price),
+                        "original_price": float(scraped.original_price) if scraped.original_price is not None else None,
+                        "in_stock": True,
+                        "currency_prices": fresh_specs.get("currency_prices"),
+                        "region_code": saved_region,
+                        "pvz_label": saved_pvz,
+                        "wb_dest": saved_dest,
+                        "fetched_at": now_iso,
+                    }
+                }
             update_fields = [
                 "specs_json = CAST(:specs AS jsonb)",
                 "rating = :rating",
                 "reviews_count = :rcnt",
             ]
-            update_params: dict[str, Any] = {
-                "specs": json.dumps(scraped.specs, ensure_ascii=False),
+            update_params = {
+                "specs": json.dumps(fresh_specs, ensure_ascii=False),
                 "rating": scraped.rating,
                 "rcnt": scraped.reviews_count,
                 "pid": product_id,
@@ -258,12 +386,12 @@ def scrape_single_product_task(
                 "p_product_id": product_id,
                 "p_new_price": new_price,
                 "p_original_price": scraped.original_price,
-                "p_in_stock": scraped.in_stock,
-                "p_http_status": scraped.http_status,
+                "p_in_stock": True,
+                "p_http_status": 200,
                 "p_response_time_ms": scraped.response_time_ms,
                 "p_user_agent": scraped.user_agent,
                 "p_queue_name": queue_name,
-                "p_error_message": None if scraped.http_status == 200 else f"HTTP {scraped.http_status}",
+                "p_error_message": None,
                 "p_task_id": self.request.id,
             },
         )
@@ -271,9 +399,9 @@ def scrape_single_product_task(
 
     _invalidate_product_redis_cache(product_id)
 
-    if scraped.http_status == 200 and (new_price != old_price or (not old_in_stock and scraped.in_stock)):
+    if new_price > 0 and (new_price != old_price or not old_in_stock):
         check_and_send_alerts_task.apply_async(
-            args=[product_id, float(old_price), float(new_price), old_in_stock, scraped.in_stock],
+            args=[product_id, float(old_price), float(new_price), old_in_stock, True],
             queue="high_priority",
         )
 
@@ -386,6 +514,7 @@ def check_and_send_alerts_task(
                 except Exception as exc:
                     error_msg = str(exc)
 
+            effective_channel = ch_type if (ch_type in ("telegram", "webhook", "email") and destination) else "in_app"
             db.execute(
                 text(
                     """
@@ -403,7 +532,7 @@ def check_and_send_alerts_task(
                     "utp_id": utp_id,
                     "uid": uid,
                     "pid": product_id,
-                    "ch_type": ch_type or "in_app",
+                    "ch_type": effective_channel,
                     "alert_type": alert_type,
                     "old_p": Decimal(str(old_price)),
                     "new_p": Decimal(str(new_price)),

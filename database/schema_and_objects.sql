@@ -305,6 +305,7 @@ BEGIN
       INTO v_median_price, v_max_price
       FROM price_history ph
      WHERE ph.product_id = NEW.product_id
+       AND ph.price > 0
        AND ph.recorded_at >= NOW() - INTERVAL '60 days';
 
     IF v_median_price IS NULL OR v_median_price <= 0 THEN
@@ -523,6 +524,7 @@ BEGIN
       INTO v_first_price
       FROM price_history ph
      WHERE ph.product_id = p_product_id
+       AND ph.price > 0
      ORDER BY ph.recorded_at ASC
      LIMIT 1;
 
@@ -542,7 +544,7 @@ BEGIN
         ) AS median_price,
         COALESCE(ROUND(STDDEV(ph.price), 2), 0.00) AS std_deviation,
         CASE
-            WHEN v_first_price IS NOT NULL AND v_first_price > 0
+            WHEN v_first_price IS NOT NULL AND v_first_price > 0 AND p.current_price > 0
             THEN ROUND(((p.current_price - v_first_price) / v_first_price) * 100.0, 2)
             ELSE 0.00
         END AS price_change_pct,
@@ -551,6 +553,7 @@ BEGIN
     FROM products p
     LEFT JOIN price_history ph
       ON ph.product_id = p.id
+     AND ph.price > 0
     WHERE p.id = p_product_id
     GROUP BY p.id;
 END;
@@ -784,7 +787,11 @@ BEGIN
                 THEN 'price_target_reached'::VARCHAR(32)
             ELSE 'price_drop'::VARCHAR(32)
         END AS alert_type,
-        COALESCE(unc.channel_type, 'telegram')::VARCHAR(32) AS channel_type,
+        CASE
+            WHEN unc.channel_type IS NOT NULL AND COALESCE(BTRIM(unc.destination), '') <> ''
+                THEN unc.channel_type::VARCHAR(32)
+            ELSE 'in_app'::VARCHAR(32)
+        END AS channel_type,
         COALESCE(unc.destination, '')::VARCHAR(512) AS destination
     FROM user_tracked_products utp
     JOIN users u ON u.id = utp.user_id
@@ -962,21 +969,45 @@ BEGIN
         p_queue_name,
         p_http_status,
         p_response_time_ms,
-        (p_http_status IN (403, 429, 503)),
+        (p_http_status IN (401, 403, 429, 498, 503)),
         p_user_agent,
         p_error_message
     );
 
     IF p_http_status = 404 THEN
         UPDATE products
-           SET status = 'archived',
+           SET status = 'unavailable',
                in_stock = FALSE,
+               current_price = 0,
+               original_price = NULL,
+               is_fake_discount = FALSE,
+               real_discount_pct = 0,
+               last_parsed_at = NOW(),
                updated_at = NOW()
          WHERE id = p_product_id;
         RETURN;
     END IF;
 
-    IF p_http_status = 200 AND p_new_price IS NOT NULL THEN
+    IF p_http_status = 200 AND (p_in_stock = FALSE OR p_new_price IS NULL OR p_new_price <= 0) THEN
+        UPDATE products
+           SET in_stock = FALSE,
+               current_price = 0,
+               original_price = NULL,
+               is_fake_discount = FALSE,
+               real_discount_pct = 0,
+               status = CASE WHEN status = 'unavailable' THEN 'active' ELSE status END,
+               last_parsed_at = NOW(),
+               updated_at = NOW()
+         WHERE id = p_product_id;
+        RETURN;
+    END IF;
+
+    IF p_http_status = 200 AND p_in_stock = TRUE AND p_new_price IS NOT NULL AND p_new_price > 0 THEN
+        UPDATE products
+           SET status = 'active'
+         WHERE id = p_product_id
+           AND status = 'unavailable';
+
         INSERT INTO price_history (product_id, price, original_price, in_stock, recorded_at)
         VALUES (p_product_id, p_new_price, p_original_price, p_in_stock, NOW());
     END IF;

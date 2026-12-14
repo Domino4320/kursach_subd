@@ -63,7 +63,13 @@
             <div v-if="p.pvz_label || p.delivery_city" class="text-[11px] text-slate-400 mt-0.5 truncate" :title="p.pvz_label">
               📍 ПВЗ: {{ p.pvz_label || `${p.delivery_country ? `${p.delivery_country}, ` : ''}${p.delivery_city}` }}
             </div>
-            <div class="text-lg font-bold text-slate-900 dark:text-white mt-2">
+            <div v-if="p.status === 'unavailable'" class="text-sm font-semibold text-rose-600 dark:text-rose-400 mt-2">
+              Товар удалён с WB
+            </div>
+            <div v-else-if="!p.in_stock || !p.current_price" class="text-sm font-semibold text-amber-600 dark:text-amber-400 mt-2">
+              Нет в наличии
+            </div>
+            <div v-else class="text-lg font-bold text-slate-900 dark:text-white mt-2">
               {{ formatRub(p.current_price, p, 'current') }}
             </div>
           </div>
@@ -73,20 +79,26 @@
           <router-link :to="`/app/product/${p.id}`" class="btn-secondary flex-1 !py-2 !text-xs">
             Аналитика
           </router-link>
+          <span
+            v-if="p.is_tracked_by_me"
+            class="px-3 py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 rounded-xl"
+          >
+            Отслеживается ✓
+          </span>
+          <span
+            v-else-if="p.status === 'unavailable'"
+            class="flex-1 text-center px-3 py-2 text-xs font-semibold text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 rounded-xl"
+          >
+            Недоступен
+          </span>
           <button
-            v-if="!p.is_tracked_by_me"
+            v-else
             @click="quickTrack(p)"
             :disabled="trackingProductId === p.id"
             class="btn-primary flex-1 !py-2 !text-xs"
           >
             {{ trackingProductId === p.id ? 'Добавление...' : 'Отслеживать' }}
           </button>
-          <span
-            v-else
-            class="px-3 py-2 text-xs font-semibold text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/50 rounded-xl"
-          >
-            Отслеживается ✓
-          </span>
         </div>
       </div>
     </div>

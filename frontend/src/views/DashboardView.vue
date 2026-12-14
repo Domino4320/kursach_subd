@@ -334,7 +334,13 @@
             <div class="grid grid-cols-2 gap-3">
               <div>
                 <div class="text-[11px] text-slate-500 dark:text-slate-400">Текущая цена</div>
-                <div class="text-lg font-bold text-[#151922] dark:text-white mt-0.5">
+                <div v-if="item.product_status === 'unavailable'" class="text-sm font-bold text-rose-600 dark:text-rose-400 mt-1">
+                  Товар удалён с WB
+                </div>
+                <div v-else-if="!item.in_stock || !item.current_price" class="text-sm font-bold text-amber-600 dark:text-amber-400 mt-1">
+                  Нет в наличии
+                </div>
+                <div v-else class="text-lg font-bold text-[#151922] dark:text-white mt-0.5">
                   {{ formatRub(item.current_price, item, 'current') }}
                   <span v-if="item.original_price" class="text-xs text-slate-400 line-through font-normal ml-1">
                     {{ formatRub(item.original_price, item, 'original') }}
@@ -347,12 +353,18 @@
                   :class="item.is_target_reached ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#B0841D] dark:text-[#E5B94C]'"
                   class="text-lg font-bold mt-0.5"
                 >
-                  {{ formatRub(item.target_price) }}
+                  {{ item.target_price > 0 ? formatRub(item.target_price) : '—' }}
                 </div>
               </div>
             </div>
 
-            <div>
+            <div v-if="item.product_status === 'unavailable'" class="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+              Товар больше не продаётся на Wildberries
+            </div>
+            <div v-else-if="!item.in_stock || !item.current_price" class="text-[11px] font-medium text-amber-600 dark:text-amber-400">
+              Нет в наличии — уведомим при появлении
+            </div>
+            <div v-else>
               <div class="flex justify-between text-[10px] text-slate-500 dark:text-slate-400 mb-1">
                 <span>{{ item.is_target_reached ? 'Цель достигнута!' : 'До желаемой цены' }}</span>
                 <span class="font-semibold" :class="item.is_target_reached ? 'text-emerald-600 dark:text-emerald-400' : 'text-[#B0841D] dark:text-[#E5B94C]'">

@@ -51,6 +51,8 @@ class WBWorker:
         raw = await self.fetcher.fetch(url=url)
         status_code = int(raw.get("status_code") or 500)
         ua = str(raw.get("user_agent") or "")
+        if status_code == 200 and not isinstance(raw.get("response"), dict):
+            return 503, None, ua
         self.parser.data = raw
         parsed = self.parser.parse(target_nm=int(nm_id)) if status_code == 200 else None
         return status_code, parsed, ua

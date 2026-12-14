@@ -273,7 +273,13 @@
               <td class="py-3 px-4 font-medium text-slate-900 dark:text-white max-w-xs truncate">{{ p.title }}</td>
               <td class="py-3 px-4 font-mono text-xs text-slate-500">{{ p.article }}</td>
               <td class="py-3 px-4 font-bold text-slate-900 dark:text-white">
-                {{ p.current_price ? formatRub(p.current_price) : '—' }}
+                <span v-if="p.status === 'unavailable'" class="px-2 py-0.5 rounded bg-rose-500/15 text-rose-600 dark:text-rose-400 text-xs font-semibold">
+                  Удалён с WB
+                </span>
+                <span v-else-if="!p.in_stock || !p.current_price" class="px-2 py-0.5 rounded bg-amber-500/15 text-amber-600 dark:text-amber-400 text-xs font-semibold">
+                  Нет в наличии
+                </span>
+                <span v-else>{{ formatRub(p.current_price, p, 'current') }}</span>
               </td>
               <td class="py-3 px-4 text-xs text-slate-500">{{ formatDate(p.last_parsed_at) }}</td>
               <td class="py-3 px-4 text-right">
@@ -715,11 +721,15 @@ async function rescrapeProduct(productId) {
       simulate_price_drop_pct: 0,
     })
     const first = data.reparsed_products?.[0]
-    toast.success(
-      first
-        ? `Товар «${first.title}» обновлен: актуальная цена ${formatRub(first.new_price)}`
-        : 'Данные товара обновлены'
-    )
+    if (!first) {
+      toast.success('Данные товара обновлены')
+    } else if (first.status === 'unavailable') {
+      toast.warning(`Товар «${first.title}» удалён с Wildberries (404)`)
+    } else if (!first.in_stock || !first.new_price) {
+      toast.info(`Товар «${first.title}» обновлён: нет в наличии на Wildberries`)
+    } else {
+      toast.success(`Товар «${first.title}» обновлен: актуальная цена ${formatRub(first.new_price)}`)
+    }
     await loadAll()
   } catch (e) {
     toast.error(extractApiError(e, 'Ошибка при обновлении товара'))

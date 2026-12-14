@@ -84,7 +84,9 @@ class AnalyticsExportGenerator:
         writer.writerow(["Артикул", product.get("article")])
         writer.writerow(["Маркетплейс", product.get("marketplace_name")])
         writer.writerow(["Валюта отчета", cur])
-        writer.writerow([f"Текущая цена ({cur})", analytics.get("current_price")])
+        cur_price_val = analytics.get("current_price")
+        cur_price_csv = cur_price_val if (cur_price_val and float(cur_price_val) > 0) else "Нет в наличии / недоступен"
+        writer.writerow([f"Текущая цена ({cur})", cur_price_csv])
         writer.writerow([f"Минимальная цена ({cur})", analytics.get("min_price")])
         writer.writerow([f"Максимальная цена ({cur})", analytics.get("max_price")])
         writer.writerow([f"Средняя цена ({cur})", analytics.get("avg_price")])
@@ -188,8 +190,14 @@ class AnalyticsExportGenerator:
         pdf.ln(1)
 
         is_fake = bool(analytics.get("is_fake_discount"))
+        cur_price_raw = analytics.get("current_price")
+        cur_price_pdf = (
+            _fmt_price(cur_price_raw, cur)
+            if (cur_price_raw is not None and float(cur_price_raw) > 0)
+            else "Нет в наличии / недоступен"
+        )
         summary_rows = [
-            ("Текущая цена", _fmt_price(analytics.get("current_price"), cur)),
+            ("Текущая цена", cur_price_pdf),
             ("Минимальная цена за период", _fmt_price(analytics.get("min_price"), cur)),
             ("Максимальная цена за период", _fmt_price(analytics.get("max_price"), cur)),
             ("Средняя цена", _fmt_price(analytics.get("avg_price"), cur)),

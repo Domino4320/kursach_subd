@@ -54,7 +54,7 @@
         </div>
 
         <div class="text-right text-xs text-slate-400">
-          <div>Канал: <strong class="uppercase">{{ al.channel_type }}</strong></div>
+          <div>Канал: <strong class="text-slate-700 dark:text-slate-200">{{ formatChannelLabel(al.channel_type) }}</strong></div>
           <div class="mt-0.5">{{ new Date(al.sent_at).toLocaleString('ru-RU') }}</div>
         </div>
       </div>
@@ -70,6 +70,16 @@ import api from '../api/client'
 
 const loading = ref(true)
 const alerts = ref([])
+
+const formatChannelLabel = (ch) => {
+  const map = {
+    in_app: 'В приложении',
+    telegram: 'Telegram',
+    webhook: 'Webhook',
+    email: 'Email',
+  }
+  return map[ch] || ch || 'В приложении'
+}
 
 const fetchAlerts = async () => {
   loading.value = true

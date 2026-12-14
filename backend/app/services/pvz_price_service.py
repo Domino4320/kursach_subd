@@ -1,11 +1,12 @@
 import asyncio
 from datetime import datetime, timezone
+from decimal import Decimal
 import logging
 from typing import Any, Optional
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.core.redis_client import cache_get_json, cache_set_json
+from app.core.redis_client import cache_delete_pattern, cache_get_json, cache_set_json
 from app.db.models import Product, User
 from app.services.wb_internal import DEFAULT_GEO_CODE, DeliveryGeoZone, resolve_geo_zone
 
@@ -99,13 +100,60 @@ async def get_product_price_for_zone(
     specs = product.specs_json if isinstance(product.specs_json, dict) else {}
     cache_key = f"pvz_price:{product.id}:{target_zone.wb_dest}"
 
+    if not force_refresh and product.status == "unavailable":
+        snap = _with_zone_labels(
+            {
+                "current_price": 0.0,
+                "original_price": None,
+                "in_stock": False,
+                "status": "unavailable",
+                "currency_prices": None,
+                "fetched_at": product.last_parsed_at.isoformat() if product.last_parsed_at else None,
+            },
+            target_zone,
+        )
+        return snap, False
+
     if not force_refresh and specs.get("wb_dest") == target_zone.wb_dest:
+        if not product.in_stock or float(product.current_price or 0) <= 0:
+            snap = _with_zone_labels(
+                {
+                    "current_price": 0.0,
+                    "original_price": None,
+                    "in_stock": False,
+                    "status": product.status,
+                    "currency_prices": None,
+                    "fetched_at": product.last_parsed_at.isoformat() if product.last_parsed_at else None,
+                },
+                target_zone,
+            )
+            return snap, False
         snap = _with_zone_labels(
             {
                 "current_price": float(product.current_price),
                 "original_price": float(product.original_price) if product.original_price is not None else None,
                 "in_stock": bool(product.in_stock),
+                "status": product.status,
                 "currency_prices": specs.get("currency_prices"),
+                "fetched_at": product.last_parsed_at.isoformat() if product.last_parsed_at else None,
+            },
+            target_zone,
+        )
+        return snap, False
+
+    if (
+        not force_refresh
+        and not product.in_stock
+        and float(product.current_price or 0) <= 0
+        and _is_fresh(product.last_parsed_at.isoformat() if product.last_parsed_at else None)
+    ):
+        snap = _with_zone_labels(
+            {
+                "current_price": 0.0,
+                "original_price": None,
+                "in_stock": False,
+                "status": product.status,
+                "currency_prices": None,
                 "fetched_at": product.last_parsed_at.isoformat() if product.last_parsed_at else None,
             },
             target_zone,
@@ -115,14 +163,16 @@ async def get_product_price_for_zone(
     if not force_refresh:
         cached = await cache_get_json(cache_key)
         if isinstance(cached, dict) and cached.get("current_price") is not None:
-            return _with_zone_labels(cached, target_zone), False
+            if not (bool(cached.get("in_stock")) and (product.status == "unavailable" or not product.in_stock)):
+                return _with_zone_labels(cached, target_zone), False
 
     pvz_prices_map = specs.get("pvz_prices") if isinstance(specs.get("pvz_prices"), dict) else {}
     stored_entry = pvz_prices_map.get(str(target_zone.wb_dest))
     if not force_refresh and isinstance(stored_entry, dict) and _is_fresh(stored_entry.get("fetched_at")):
-        snap = _with_zone_labels(stored_entry, target_zone)
-        await cache_set_json(cache_key, snap, ttl_seconds=_PVZ_CACHE_TTL_SECONDS)
-        return snap, False
+        if not (bool(stored_entry.get("in_stock")) and (product.status == "unavailable" or not product.in_stock)):
+            snap = _with_zone_labels(stored_entry, target_zone)
+            await cache_set_json(cache_key, snap, ttl_seconds=_PVZ_CACHE_TTL_SECONDS)
+            return snap, False
 
     from app.services.scraper import AntiBotMarketplaceScraper
 
@@ -137,14 +187,53 @@ async def get_product_price_for_zone(
             custom_dest=target_zone.wb_dest,
             pvz_address=target_zone.pvz_label,
         )
-        if scraped.http_status == 200 and scraped.current_price and scraped.current_price > 0:
+        now_dt = datetime.now(timezone.utc)
+        now_iso = now_dt.isoformat()
+
+        if scraped.http_status == 404:
+            product.status = "unavailable"
+            product.in_stock = False
+            product.current_price = Decimal("0")
+            product.original_price = None
+            product.is_fake_discount = False
+            product.real_discount_pct = Decimal("0")
+            product.last_parsed_at = now_dt
+            new_specs = dict(specs)
+            new_specs["pvz_prices"] = {}
+            new_specs["currency_prices"] = {}
+            new_specs["price_source"] = "unavailable"
+            new_specs["total_quantity"] = 0
+            product.specs_json = new_specs
+
+            await cache_delete_pattern(f"pvz_price:{product.id}:*")
+            await cache_delete_pattern(f"product_analytics:{product.id}:*")
+            await cache_delete_pattern(f"product_alternatives:{product.id}:*")
+
             snap = _with_zone_labels(
                 {
-                    "current_price": float(scraped.current_price),
-                    "original_price": float(scraped.original_price) if scraped.original_price is not None else None,
-                    "in_stock": bool(scraped.in_stock),
-                    "currency_prices": (scraped.specs or {}).get("currency_prices"),
-                    "fetched_at": datetime.now(timezone.utc).isoformat(),
+                    "current_price": 0.0,
+                    "original_price": None,
+                    "in_stock": False,
+                    "status": "unavailable",
+                    "currency_prices": None,
+                    "fetched_at": now_iso,
+                },
+                target_zone,
+            )
+            return snap, True
+
+        if scraped.http_status == 200 and (
+            not scraped.in_stock or not scraped.current_price or scraped.current_price <= 0
+        ):
+            eff_status = "active" if product.status == "unavailable" else product.status
+            snap = _with_zone_labels(
+                {
+                    "current_price": 0.0,
+                    "original_price": None,
+                    "in_stock": False,
+                    "status": eff_status,
+                    "currency_prices": None,
+                    "fetched_at": now_iso,
                 },
                 target_zone,
             )
@@ -155,11 +244,77 @@ async def get_product_price_for_zone(
                 pvz_map_copy = dict(new_specs.get("pvz_prices") or {})
                 pvz_map_copy[str(target_zone.wb_dest)] = snap
                 new_specs["pvz_prices"] = pvz_map_copy
+                if specs.get("wb_dest") == target_zone.wb_dest or (scraped.specs or {}).get("total_quantity", 0) == 0:
+                    product.in_stock = False
+                    product.current_price = Decimal("0")
+                    product.original_price = None
+                    product.is_fake_discount = False
+                    product.real_discount_pct = Decimal("0")
+                    product.last_parsed_at = now_dt
+                    product.status = eff_status
+                    new_specs["currency_prices"] = {}
+                    new_specs["price_source"] = "out_of_stock"
+                    new_specs["total_quantity"] = 0
+                product.specs_json = new_specs
+                specs_modified = True
+            return snap, specs_modified
+
+        if scraped.http_status == 200 and scraped.in_stock and scraped.current_price and scraped.current_price > 0:
+            snap = _with_zone_labels(
+                {
+                    "current_price": float(scraped.current_price),
+                    "original_price": float(scraped.original_price) if scraped.original_price is not None else None,
+                    "in_stock": True,
+                    "status": "active",
+                    "currency_prices": (scraped.specs or {}).get("currency_prices"),
+                    "fetched_at": now_iso,
+                },
+                target_zone,
+            )
+            await cache_set_json(cache_key, snap, ttl_seconds=_PVZ_CACHE_TTL_SECONDS)
+            specs_modified = False
+            if persist_in_specs:
+                new_specs = dict(specs)
+                pvz_map_copy = dict(new_specs.get("pvz_prices") or {})
+                pvz_map_copy[str(target_zone.wb_dest)] = snap
+                new_specs["pvz_prices"] = pvz_map_copy
+                if product.status == "unavailable" or (specs.get("wb_dest") == target_zone.wb_dest and not product.in_stock):
+                    product.status = "active"
+                    product.in_stock = True
+                    product.current_price = scraped.current_price
+                    product.original_price = scraped.original_price
+                    product.last_parsed_at = now_dt
                 product.specs_json = new_specs
                 specs_modified = True
             return snap, specs_modified
     except Exception as exc:
         logger.debug(f"Live PVZ price fetch warning for product={product.id} dest={target_zone.wb_dest}: {exc}")
+
+    if product.status == "unavailable":
+        return _with_zone_labels(
+            {
+                "current_price": 0.0,
+                "original_price": None,
+                "in_stock": False,
+                "status": "unavailable",
+                "currency_prices": None,
+                "fetched_at": product.last_parsed_at.isoformat() if product.last_parsed_at else None,
+            },
+            target_zone,
+        ), False
+
+    if not product.in_stock or float(product.current_price or 0) <= 0:
+        return _with_zone_labels(
+            {
+                "current_price": 0.0,
+                "original_price": None,
+                "in_stock": False,
+                "status": product.status,
+                "currency_prices": None,
+                "fetched_at": product.last_parsed_at.isoformat() if product.last_parsed_at else None,
+            },
+            target_zone,
+        ), False
 
     if isinstance(stored_entry, dict) and stored_entry.get("current_price") is not None:
         return _with_zone_labels(stored_entry, target_zone), False

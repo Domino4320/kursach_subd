@@ -593,7 +593,12 @@ class AntiBotMarketplaceScraper:
                     ("USD", res_usd),
                     ("KZT", res_kzt),
                 ):
-                    if not isinstance(res_item, Exception) and res_item[1] and res_item[1].current_price > 0:
+                    if (
+                        not isinstance(res_item, Exception)
+                        and res_item[1]
+                        and res_item[1].in_stock
+                        and res_item[1].current_price > 0
+                    ):
                         p_obj = res_item[1]
                         currency_prices_map[cur_code] = {
                             "current": float(p_obj.current_price),
@@ -607,7 +612,7 @@ class AntiBotMarketplaceScraper:
             elapsed_ms = int((time.perf_counter() - start_ts) * 1000)
 
             if not v4_parsed:
-                is_not_found = v4_status in (0, 200, 404)
+                is_not_found = v4_status in (200, 404)
                 return ScrapedProductData(
                     marketplace_code="wb",
                     article=article,
@@ -683,13 +688,14 @@ class AntiBotMarketplaceScraper:
                 logger.debug(f"WB price-history.json fetch info for {article}: {exc}")
 
             in_stock: bool = bool(v4_parsed.in_stock)
-            if v4_parsed.current_price > 0:
+            if in_stock and v4_parsed.current_price > 0:
                 current_price = v4_parsed.current_price
                 original_price = v4_parsed.original_price
             else:
                 current_price = Decimal("0")
                 original_price = None
                 in_stock = False
+                currency_prices_map = {}
 
             rating = v4_parsed.rating if v4_parsed else Decimal("0.00")
             reviews_count = v4_parsed.reviews_count if v4_parsed else 0
@@ -724,7 +730,7 @@ class AntiBotMarketplaceScraper:
                 "pvz_label": geo_zone.pvz_label,
                 "wb_dest": geo_zone.wb_dest,
                 "parser_engine": "wb_internal_v4_stealth",
-                "price_source": "wb_v4_live" if current_price > 0 else "out_of_stock",
+                "price_source": "wb_v4_live" if (in_stock and current_price > 0) else "out_of_stock",
                 "currency_prices": currency_prices_map,
             }
             if v4_parsed:
