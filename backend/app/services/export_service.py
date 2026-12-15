@@ -40,7 +40,7 @@ def _find_cyrillic_font() -> tuple[str | None, str | None]:
 
 CURRENCY_SYMBOLS: dict[str, str] = {
     "RUB": "₽",
-    "BYN": "⃅",
+    "BYN": "BYN",
     "USD": "$",
     "EUR": "€",
     "KZT": "KZT",

@@ -3,7 +3,7 @@ import api from '../api/client'
 
 export const CURRENCIES = reactive({
   RUB: { code: 'RUB', symbol: '₽', rate: 1, label: '₽ RUB', digits: 0 },
-  BYN: { code: 'BYN', symbol: '⃅', rate: 0.036329, label: '⃅ BYN', digits: 2 },
+  BYN: { code: 'BYN', symbol: 'BYN', rate: 0.036329, label: 'BYN', digits: 2 },
   USD: { code: 'USD', symbol: '$', rate: 0.012119, label: '$ USD', digits: 2 },
   EUR: { code: 'EUR', symbol: '€', rate: 0.010966, label: '€ EUR', digits: 2 },
   KZT: { code: 'KZT', symbol: '₸', rate: 5.384164, label: '₸ KZT', digits: 0 },
